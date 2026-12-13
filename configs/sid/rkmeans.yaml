@@ -1,0 +1,3 @@
+method: rkmeans
+levels: 3
+codebook_size: 256

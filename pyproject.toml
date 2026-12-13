@@ -1,0 +1,97 @@
+[project]
+name = "semrec"
+version = "0.1.0"
+description = "Generative recommender with Semantic IDs: RQ-VAE item codes, an extended-vocabulary LLM, constrained decoding, rigorous evaluation and serving."
+readme = "README.md"
+requires-python = ">=3.12,<3.14"
+license = { text = "MIT" }
+dependencies = [
+  "torch>=2.4",
+  "transformers>=4.51",
+  "peft>=0.13",
+  "accelerate>=1.0",
+  "sentence-transformers>=3.0",
+  "polars>=1.8",
+  "pyarrow>=17",
+  "pandera[polars]>=0.20",
+  "numpy>=1.26",
+  "scipy>=1.13",
+  "pydantic>=2.8",
+  "pyyaml>=6",
+  "typer>=0.12",
+  "mlflow-skinny>=2.16",
+  "fastapi>=0.115",
+  "uvicorn>=0.30",
+  "prometheus-client>=0.20",
+  "structlog>=24.4",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+demo = ["gradio>=4.44"]
+judge = ["anthropic>=0.40"]
+
+[project.scripts]
+semrec = "semrec.cli:app"
+
+[dependency-groups]
+dev = [
+  "ruff>=0.6",
+  "mypy>=1.11",
+  "pytest>=8",
+  "pytest-cov>=5",
+  "hypothesis>=6.110",
+  "pre-commit>=3.8",
+  "pip-audit>=2.7",
+  "pandas-stubs",
+  "types-PyYAML",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/semrec"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "C4", "RUF", "N", "PL", "PT"]
+ignore = ["E501", "PLR0917", "N812", "PLR0124", "RUF059", "RUF043", "SIM105", "PT018", "PLC0415", "PLR0913", "PLR0911", "PLW0603", "PLW2901", "PT011", "PT012", "SIM117", "RUF005", "RUF012", "PLC0206", "N802", "PLR2004", "PLR0912", "PLR0915", "N803", "N806", "RUF002", "RUF003"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR2004", "N802"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["src"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["semrec.demo.*"]
+ignore_errors = true
+
+[[tool.mypy.overrides]]
+module = ["sentence_transformers.*", "peft.*", "mlflow.*", "gradio.*", "scipy.*", "prometheus_client.*", "transformers.*", "pandera.*", "anthropic.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["e2e: end-to-end smoke pipeline", "slow: slow tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
+
+[tool.coverage.run]
+source = ["src/semrec"]
+omit = ["src/semrec/demo/*"]
+
+[tool.coverage.report]
+fail_under = 85
+show_missing = true
+exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:", "raise NotImplementedError"]

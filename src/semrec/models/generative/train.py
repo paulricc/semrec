@@ -1,0 +1,295 @@
+"""Two-phase fine-tuning of the base LM with SID tokens (§8.2).
+
+Phase 1 aligns new SID tokens with item text (title<->SID). Phase 2 trains next-item
+prediction from interaction histories, starting from the Phase 1 weights. The loss covers
+target tokens only (see :class:`Collator`).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+from torch.utils.data import DataLoader
+
+from semrec.config.schema import LLMConfig
+from semrec.eval.protocol import EvalSet, evaluate
+from semrec.models.generative.datasets import Collator, Example, ItemCatalog
+from semrec.models.generative.decode import GenerativeRecommender
+from semrec.models.generative.tokenizer_ext import SIDVocab, extend_tokenizer_and_model
+from semrec.tracking.base import Tracker
+from semrec.utils.device import pick_device
+from semrec.utils.logging import get_logger
+from semrec.utils.seed import seed_everything
+
+log = get_logger(__name__)
+
+_DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
+
+
+def build_tiny_tokenizer() -> Any:
+    """Offline byte-level tokenizer (256 byte tokens, no merges) for the tiny test LM."""
+    from tokenizers import Tokenizer, models, pre_tokenizers
+    from tokenizers.pre_tokenizers import ByteLevel
+    from transformers import PreTrainedTokenizerFast
+
+    alphabet = ByteLevel.alphabet()
+    vocab = {ch: i for i, ch in enumerate(sorted(alphabet))}
+    tk = Tokenizer(models.BPE(vocab=vocab, merges=[]))
+    tk.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    tok = PreTrainedTokenizerFast(tokenizer_object=tk)
+    tok.add_special_tokens({"eos_token": "<|eos|>", "pad_token": "<|pad|>"})
+    return tok
+
+
+def load_base(cfg: LLMConfig, seed: int) -> tuple[Any, Any]:
+    """Return (model, tokenizer): a pretrained LM, or a random tiny LM when ``cfg.tiny``."""
+    from transformers import AutoModelForCausalLM, AutoTokenizer, LlamaConfig, LlamaForCausalLM
+
+    if cfg.tiny:
+        tok = build_tiny_tokenizer()
+        torch.manual_seed(seed)
+        conf = LlamaConfig(
+            vocab_size=len(tok), hidden_size=cfg.tiny_hidden, intermediate_size=cfg.tiny_hidden * 2,
+            num_hidden_layers=cfg.tiny_layers, num_attention_heads=cfg.tiny_heads,
+            num_key_value_heads=cfg.tiny_heads, max_position_embeddings=1024, tie_word_embeddings=True,
+            eos_token_id=tok.eos_token_id, pad_token_id=tok.pad_token_id,
+        )  # fmt: skip
+        return LlamaForCausalLM(conf), tok
+    tok = AutoTokenizer.from_pretrained(cfg.base_model)
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+    model = AutoModelForCausalLM.from_pretrained(cfg.base_model, dtype=_DTYPES[cfg.dtype])
+    return model, tok
+
+
+def build_lora_config(cfg: LLMConfig) -> Any:
+    """LoRA config. Embeddings and ``lm_head`` MUST be fully trainable (``modules_to_save``):
+    the new SID rows are untrained noise, and a frozen embedding table can never learn them.
+    """
+    from peft import LoraConfig
+
+    return LoraConfig(
+        r=cfg.lora_r, lora_alpha=cfg.lora_alpha, target_modules="all-linear",
+        modules_to_save=["embed_tokens", "lm_head"], task_type="CAUSAL_LM",
+    )  # fmt: skip
+
+
+def device_memory_mb(device: torch.device) -> float:
+    """Peak (CUDA) or current (MPS) accelerator memory in MB; 0 on CPU."""
+    if device.type == "cuda":
+        return torch.cuda.max_memory_allocated() / 2**20
+    if device.type == "mps":
+        return torch.mps.current_allocated_memory() / 2**20
+    return 0.0
+
+
+@dataclass
+class TrainState:
+    """Mutable training bookkeeping (also what a resume restores)."""
+
+    step: int = 0
+    best_ndcg: float = -1.0
+
+
+def _cosine(opt: torch.optim.Optimizer, total: int, warmup: int) -> torch.optim.lr_scheduler.LambdaLR:
+    def f(s: int) -> float:
+        if s < warmup:
+            return (s + 1) / max(1, warmup)
+        return 0.5 * (1 + math.cos(math.pi * (s - warmup) / max(1, total - warmup)))
+
+    return torch.optim.lr_scheduler.LambdaLR(opt, f)
+
+
+def run_phase(
+    name: str,
+    model: Any,
+    examples: list[Example],
+    collate: Collator,
+    cfg: LLMConfig,
+    device: torch.device,
+    seed: int,
+    tracker: Tracker,
+    out_dir: Path,
+    on_eval: Any = None,
+    epochs_multiplier: int = 1,
+) -> dict[str, float]:
+    """One training phase: AdamW, cosine+warmup, grad clip 1.0, optional periodic validation."""
+    if not examples:
+        return {}
+    loader: DataLoader[Any] = DataLoader(
+        examples,  # type: ignore[arg-type]
+        batch_size=cfg.batch_size,
+        shuffle=True,
+        collate_fn=collate,
+        generator=torch.Generator().manual_seed(seed),
+    )
+    steps_total = max(1, len(loader) * epochs_multiplier // cfg.grad_accum)
+    params = [p for p in model.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
+    sched = _cosine(opt, steps_total, max(1, int(cfg.warmup_ratio * steps_total)))
+    state = TrainState()
+    ckpt = out_dir / f"ckpt_{name}.pt"
+    if cfg.resume and ckpt.exists():
+        blob = torch.load(ckpt, map_location="cpu", weights_only=False)
+        model.load_state_dict(blob["model"])
+        opt.load_state_dict(blob["opt"])
+        sched.load_state_dict(blob["sched"])
+        state = TrainState(**blob["state"])
+        log.info("resumed", phase=name, step=state.step)
+    model.train()
+    tokens, t0, micro = 0, time.perf_counter(), 0
+    last_loss = float("nan")
+    for _ in range(epochs_multiplier):
+        for batch in loader:
+            if state.step >= steps_total:
+                break
+            batch = {k: v.to(device) for k, v in batch.items()}
+            loss = model(**batch).loss / cfg.grad_accum
+            loss.backward()
+            tokens += int(batch["attention_mask"].sum())
+            micro += 1
+            if micro % cfg.grad_accum:
+                continue
+            torch.nn.utils.clip_grad_norm_(params, 1.0)
+            opt.step()
+            sched.step()
+            opt.zero_grad(set_to_none=True)
+            state.step += 1
+            last_loss = float(loss) * cfg.grad_accum
+            if state.step % 20 == 0:
+                tps = tokens / (time.perf_counter() - t0)
+                tracker.log_metrics(
+                    {
+                        f"{name}/loss": last_loss,
+                        f"{name}/tokens_per_sec": tps,
+                        f"{name}/mem_mb": device_memory_mb(device),
+                    },
+                    step=state.step,
+                )
+                log.info(
+                    "train",
+                    phase=name,
+                    step=state.step,
+                    of=steps_total,
+                    loss=round(last_loss, 4),
+                    tok_s=int(tps),
+                )
+            if on_eval is not None and cfg.eval_every > 0 and state.step % cfg.eval_every == 0:
+                on_eval(state)
+                model.train()
+                torch.save(
+                    {
+                        "model": model.state_dict(),
+                        "opt": opt.state_dict(),
+                        "sched": sched.state_dict(),
+                        "state": vars(state),
+                    },
+                    ckpt,
+                )
+    elapsed = time.perf_counter() - t0
+    return {
+        f"{name}_final_loss": last_loss,
+        f"{name}_tokens_per_sec": tokens / max(elapsed, 1e-9),
+        f"{name}_peak_mem_mb": device_memory_mb(device),
+        f"{name}_steps": float(state.step),
+        f"{name}_seconds": elapsed,
+    }
+
+
+def train_generative(
+    cfg: LLMConfig,
+    seed: int,
+    sid_codes: np.ndarray,
+    codebook_size: int,
+    catalog: ItemCatalog,
+    phase1: list[Example],
+    phase2: list[Example],
+    val_set: EvalSet | None,
+    tracker: Tracker,
+    out_dir: Path,
+) -> tuple[dict[str, float], Any, Any, SIDVocab]:
+    """Run both phases, keep the best checkpoint by validation NDCG@10, save model + tokenizer."""
+    seed_everything(seed)
+    device = pick_device(cfg.device)
+    model, tok = load_base(cfg, seed)
+    levels = sid_codes.shape[1] - 1
+    vocab = extend_tokenizer_and_model(tok, model, levels, codebook_size, int(sid_codes[:, -1].max()), seed)
+    if cfg.lora:
+        from peft import get_peft_model
+
+        model = get_peft_model(model, build_lora_config(cfg))
+    if cfg.gradient_checkpointing:
+        model.gradient_checkpointing_enable()
+    model.to(device)
+    collate = Collator(tok, vocab)
+    metrics: dict[str, float] = {"n_params": float(sum(p.numel() for p in model.parameters()))}
+    best_dir = out_dir / "best"
+    state_holder = TrainState()
+
+    def rec_for_val() -> GenerativeRecommender:
+        return GenerativeRecommender(
+            model, tok, vocab, catalog, device, cfg.max_prompt_items, cfg.include_titles_in_history,
+            cfg.extra_beams, cfg.infer_batch_size,
+        )  # fmt: skip
+
+    def validate(state: TrainState) -> None:
+        if val_set is None:
+            return
+        model.eval()
+        ndcg = float(evaluate(rec_for_val(), val_set).per_user["ndcg@10"].mean())
+        tracker.log_metrics({"val/ndcg@10": ndcg}, step=state.step)
+        log.info("validation", step=state.step, ndcg10=ndcg)
+        if ndcg > state_holder.best_ndcg:
+            state_holder.best_ndcg = ndcg
+            _save(model, tok, best_dir)
+
+    if cfg.phase1:
+        metrics.update(run_phase("phase1", model, phase1, collate, cfg, device, seed, tracker, out_dir))
+    metrics.update(
+        run_phase(
+            "phase2",
+            model,
+            phase2,
+            collate,
+            cfg,
+            device,
+            seed + 1,
+            tracker,
+            out_dir,
+            on_eval=validate,
+        )
+    )
+    model.eval()
+    validate(TrainState(step=int(metrics.get("phase2_steps", 0))))  # always validate the final weights
+    if best_dir.exists():
+        model = _load_best(model, best_dir, device)
+    metrics["best_val_ndcg@10"] = state_holder.best_ndcg
+    _save(model, tok, out_dir / "hf")
+    for p in out_dir.glob("ckpt_*.pt"):
+        p.unlink()
+    return metrics, model, tok, vocab
+
+
+def _save(model: Any, tok: Any, path: Path) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    m = model.merge_and_unload() if hasattr(model, "merge_and_unload") else model
+    m.save_pretrained(path)
+    tok.save_pretrained(path)
+
+
+def _load_best(model: Any, best_dir: Path, device: torch.device) -> Any:
+    from transformers import AutoModelForCausalLM
+
+    del model
+    best = AutoModelForCausalLM.from_pretrained(best_dir).to(device)
+    best.eval()
+    import shutil
+
+    shutil.rmtree(best_dir)
+    return best

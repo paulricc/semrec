@@ -1,0 +1,25 @@
+name: nightly
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  audit-and-latest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Dependency audit (locked set)
+        run: |
+          uv export --frozen --no-hashes --extra judge > /tmp/req.txt
+          uvx pip-audit -r /tmp/req.txt --no-deps --disable-pip
+      - name: Resolve latest allowed versions and run smoke
+        run: |
+          uv lock --upgrade
+          uv sync --extra judge
+          make test
+          timeout 600 make smoke

@@ -1,0 +1,15 @@
+Item: Title: Heat. Year: 1995. Genres: Action, Crime. Tags: heist.
+Semantic ID:
+---
+<sid><a_12><b_7><c_200><d_0></sid>
+---
+Semantic ID: <sid><a_12><b_7><c_200><d_0></sid>
+Title:
+---
+ Heat (1995)
+---
+User history (oldest to newest): <sid><a_12><b_7><c_200><d_0></sid> <sid><a_3><b_4><c_5><d_1></sid>
+Next item:
+---
+User history (oldest to newest): <sid><a_12><b_7><c_200><d_0></sid> (Heat (1995)) <sid><a_3><b_4><c_5><d_1></sid> (Ronin)
+Next item:

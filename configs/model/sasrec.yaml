@@ -1,0 +1,4 @@
+hidden: 64
+layers: 2
+heads: 2
+dropout: 0.2

@@ -1,0 +1,6 @@
+base_model: Qwen/Qwen3-0.6B
+dtype: bfloat16
+gradient_checkpointing: true
+lr: 1.0e-5
+batch_size: 8
+grad_accum: 4

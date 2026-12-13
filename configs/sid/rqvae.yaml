@@ -1,0 +1,6 @@
+method: rqvae
+levels: 3
+codebook_size: 256
+hidden_dims: [512, 256]
+latent_dim: 64
+epochs: 200

@@ -1,0 +1,5 @@
+{
+  "_comment": "Reference smoke metrics (synthetic, seed 0, CPU tiny LM). Tolerance is deliberately wide: cross-platform float noise changes training trajectories slightly.",
+  "tolerance": 0.12,
+  "ndcg@10": {"popularity": 0.0694, "ease": 0.3729, "sasrec": 0.2427, "gen_rqvae": 0.2079}
+}

@@ -1,0 +1,32 @@
+# docker compose up api demo   (set MODEL_DIR to a packaged artifacts/model/<hash> directory)
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu
+    environment:
+      SEMREC_MODEL_DIR: /models/current
+      SEMREC_LOG_JSON: "1"
+    volumes:
+      - ${MODEL_DIR:?set MODEL_DIR to artifacts/model/<hash>}:/models/current:ro
+    ports: ["8000:8000"]
+
+  demo:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cpu
+      args: {EXTRAS: demo}
+    command: ["semrec", "demo", "--api-url", "http://api:8000", "--port", "7860"]
+    depends_on:
+      api: {condition: service_healthy}
+    ports: ["7860:7860"]
+
+  mlflow:
+    profiles: ["tracking"]
+    image: ghcr.io/mlflow/mlflow:v2.16.2
+    command: mlflow server --host 0.0.0.0 --port 5000 --backend-store-uri sqlite:////mlflow/mlflow.db --default-artifact-root /mlflow/artifacts
+    volumes: ["mlflow-data:/mlflow"]
+    ports: ["5000:5000"]
+
+volumes:
+  mlflow-data:

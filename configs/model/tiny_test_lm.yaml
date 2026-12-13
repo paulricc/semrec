@@ -1,0 +1,8 @@
+tiny: true
+tiny_layers: 2
+tiny_hidden: 64
+tiny_heads: 2
+dtype: float32
+device: cpu
+lr: 3.0e-3
+batch_size: 32

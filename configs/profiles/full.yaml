@@ -1,0 +1,7 @@
+# Spec default: ml-32m, 50k users, Qwen3-0.6B full fine-tune on one 24 GB GPU.
+components: {data: movielens32m, sid: rqvae, llm: llm_qwen3_0_6b, sasrec: sasrec, ease: ease, serve: default}
+data: {n_users: 50000, max_history: 50}
+eval: {max_users: 5000, seeds: [0, 1, 2], bootstrap_resamples: 1000, eval_batch_size: 32}
+llm: {max_examples_per_user: 10, max_prompt_items: 30, eval_every: 500, val_users: 500, infer_batch_size: 16}
+sasrec: {epochs: 100, hidden: 128}
+judge: {backend: anthropic, model: claude-haiku-5-5, n_users: 200}
