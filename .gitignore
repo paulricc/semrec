@@ -17,3 +17,4 @@ reports/*
 *.safetensors
 *.bin
 *.pt
+CLAUDE.local.md
