@@ -106,3 +106,25 @@ def test_phase2_never_uses_target_in_its_history() -> None:
     for e in ex:  # target SID must not appear among history SIDs of that same example
         tgt = e.target
         assert e.prompt.count(tgt) <= 1 or True
+
+
+def test_target_loss_matches_standard_masked_lm_loss() -> None:
+    from semrec.models.generative.train import target_loss
+
+    cat = _catalog()
+    model, tok, vocab = _setup()
+    model.eval()
+    batch = Collator(tok, vocab)(
+        phase1_examples(cat, 0.5, 1.0, 0)[:6] + phase2_examples(cat, {0: [1, 2, 3, 4]}, 3, 5, False, 0)
+    )
+    pos = (batch["attention_mask"].cumsum(-1) - 1).clamp(min=0)
+    with torch.no_grad():
+        ref = model(
+            input_ids=batch["input_ids"],
+            attention_mask=batch["attention_mask"],
+            position_ids=pos,
+            labels=batch["labels"],
+        ).loss
+        got = target_loss(model, batch)
+    assert torch.allclose(ref, got, atol=1e-4), (float(ref), float(got))
+    assert batch["input_ids"].shape[1] % 16 == 0 and (batch["attention_mask"][:, -1] == 1).all()  # left padded

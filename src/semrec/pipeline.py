@@ -57,7 +57,7 @@ class Pipeline:
             with self.tracker.run(
                 label,
                 nested=True,
-                tags={"stage": stage, "final": "true" if stage in ("model",) else "false"},
+                tags={"stage": stage, "final": "true" if stage in ("run",) else "false"},
             ):
                 self.tracker.log_params({f"cfg.{k}": json.dumps(v, default=str)[:400] for k, v in config.items()})
                 res = fn(out) or {}
@@ -103,12 +103,12 @@ class Pipeline:
             "seed": cfg.seed,
         }
         up = {"data": data.hash}
-        self._stage("popularity", "model", {**base, "model": "popularity"}, up,
+        self._stage("popularity", "run", {**base, "model": "popularity"}, up,
                     lambda out: stages.stage_popularity(cfg, bundle, out))  # fmt: skip
-        self._stage("ease", "model", {**base, "model": "ease", "ease": cfg.ease.model_dump()}, up,
+        self._stage("ease", "run", {**base, "model": "ease", "ease": cfg.ease.model_dump()}, up,
                     lambda out: stages.stage_ease(cfg, bundle, out))  # fmt: skip
         for s in cfg.eval.seeds:
-            self._stage(f"sasrec_s{s}", "model", {**base, "model": "sasrec", "sasrec": cfg.sasrec.model_dump(), "run_seed": s}, up,
+            self._stage(f"sasrec_s{s}", "run", {**base, "model": "sasrec", "sasrec": cfg.sasrec.model_dump(), "run_seed": s}, up,
                         partial(self._sasrec_fn, bundle, s))  # fmt: skip
 
     def _sasrec_fn(self, bundle: stages.DataBundle, seed: int, out: Path) -> dict[str, Any]:
@@ -128,7 +128,7 @@ class Pipeline:
         config = {"llm": cfg.llm.model_dump(), "sid": cfg.sid.model_dump(), "eval": cfg.eval.model_dump(exclude={"seeds"}),
                   "split": cfg.eval.split, "model": "generative", "run_seed": seed, "seed": cfg.seed}  # fmt: skip
         up = {"data": data.hash, "embed": embed.hash, "sid": sid.hash}
-        r = self._stage(label, "model", config, up,
+        r = self._stage(label, "run", config, up,
                         lambda out: stages.stage_generative(cfg, bundle, embed.path, sid.path, data.path, self.tracker, seed, out))  # fmt: skip
         stages.torch_cleanup()
         return r
@@ -185,12 +185,12 @@ def finish(p: Pipeline, group: str, judge: bool = True, package: bool = True) ->
     cfg = p.cfg
     data = p.runs["data"]
     bundle = stages.load_data(data.path, cfg.eval.split)
-    model_runs = {k: v.path for k, v in p.runs.items() if v.path.parent.name == "model"}
+    model_runs = {k: v.path for k, v in p.runs.items() if v.path.parent.name == "run"}
     judge_res: dict[str, Any] | None = None
     if judge:
         jr = p._stage(
             "judge", "judge", {"judge": cfg.judge.model_dump(), "eval": cfg.eval.model_dump(exclude={"seeds"}), "seed": cfg.seed},
-            {k: v.hash for k, v in p.runs.items() if v.path.parent.name == "model" and not k.startswith(("gen_rk", "gen_ra"))} | {"data": data.hash},
+            {k: v.hash for k, v in p.runs.items() if v.path.parent.name == "run" and not k.startswith(("gen_rk", "gen_ra"))} | {"data": data.hash},
             lambda out: stages.stage_judge(cfg, bundle, model_runs, out, Path(cfg.artifacts_dir) / "cache"),
         )  # fmt: skip
         judge_res = json.loads((jr.path / "judge.json").read_text())
@@ -209,7 +209,7 @@ def finish(p: Pipeline, group: str, judge: bool = True, package: bool = True) ->
         s0 = cfg.eval.seeds[0]
         gen, sid, emb = p.runs[f"gen_rqvae_s{s0}"], p.runs["sid_rqvae"], p.runs["embed"]
         p._stage(
-            "package", "model_pkg", {"cfg": cfg.model_dump(exclude={"eval": {"seeds"}})},
+            "package", "model", {"cfg": cfg.model_dump(exclude={"eval": {"seeds"}})},
             {"gen": gen.hash, "sid": sid.hash, "embed": emb.hash, "data": data.hash},
             lambda out: package_model(cfg, gen.path, sid.path, emb.path, data.path, out),
         )  # fmt: skip

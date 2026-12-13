@@ -216,7 +216,7 @@ def stage_ease(cfg: Config, data: DataBundle, out: Path) -> dict[str, Any]:
 def stage_sasrec(cfg: Config, data: DataBundle, seed: int, out: Path) -> dict[str, Any]:
     """SASRec with early stopping on validation NDCG@10; latency recorded."""
     val, test = eval_sets(cfg, data)
-    model = SASRec(data.n_items, cfg.sasrec, seed)
+    model = SASRec(data.n_items, cfg.sasrec, seed, cfg.sasrec.device)
     fit = model.fit(data.train, val)
     res = evaluate(model, test)
     meta = {"model": "sasrec", "seed": seed, **fit,
@@ -267,7 +267,7 @@ def stage_generative(
     model.eval()
     rec = GenerativeRecommender(model, tok, vocab, catalog, device, llm.max_prompt_items,
                                 llm.include_titles_in_history, llm.extra_beams, llm.infer_batch_size,
-                                name=f"generative_{cfg.sid.method}")  # fmt: skip
+                                name=f"generative_{cfg.sid.method}", amp=llm.amp)  # fmt: skip
     _, test = eval_sets(cfg, data)
     t0 = time.perf_counter()
     ranked, _, invalid = rec.recommend_scored(test.histories, test.max_k, constrained=True)

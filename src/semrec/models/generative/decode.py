@@ -41,6 +41,7 @@ class GenerativeRecommender:
         extra_beams: int,
         batch_size: int,
         name: str = "generative",
+        amp: bool = False,
     ) -> None:
         self.model, self.tok, self.vocab, self.catalog = model, tok, vocab, catalog
         self.device = device
@@ -49,7 +50,9 @@ class GenerativeRecommender:
         self.extra_beams = extra_beams
         self.batch_size = batch_size
         self.name = name
+        self.amp = amp and device.type != "cpu"
         self.trie = build_trie(catalog, vocab, tok)
+        self.gen_len = vocab.levels + 4  # <sid> + (levels + dedup) codes + </sid> + eos
         self.code_to_item = {tuple(s.tolist()): i for i, s in enumerate(catalog.sids)}
         self.last_stats: dict[str, float] = {}
 
@@ -74,21 +77,21 @@ class GenerativeRecommender:
             nxt = self.trie.allowed_next(ids[plen:].tolist())
             return nxt or [eos]  # complete sequence: only EOS may follow
 
-        gen_len = len(self.trie.sequences()[0]) if len(self.trie) else 7
-        out = self.model.generate(
-            **enc,
-            max_new_tokens=gen_len,
-            num_beams=num_beams,
-            num_return_sequences=num_beams,
-            do_sample=False,
-            early_stopping=True,
-            length_penalty=0.0,
-            prefix_allowed_tokens_fn=allowed if constrained else None,
-            output_scores=True,
-            return_dict_in_generate=True,
-            pad_token_id=self.tok.pad_token_id,
-            eos_token_id=eos,
-        )
+        with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.amp):
+            out = self.model.generate(
+                **enc,
+                max_new_tokens=self.gen_len,
+                num_beams=num_beams,
+                num_return_sequences=num_beams,
+                do_sample=False,
+                early_stopping=True,
+                length_penalty=0.0,
+                prefix_allowed_tokens_fn=allowed if constrained else None,
+                output_scores=True,
+                return_dict_in_generate=True,
+                pad_token_id=self.tok.pad_token_id,
+                eos_token_id=eos,
+            )
         seqs = out.sequences[:, plen:].cpu().numpy().reshape(len(prompts), num_beams, -1)
         scores = out.sequences_scores.float().cpu().numpy().reshape(len(prompts), num_beams)
         return seqs, scores

@@ -111,11 +111,16 @@ class Collator:
             ids_list.append(p + t)
             labels_list.append([-100] * len(p) + t)
         width = max(len(x) for x in ids_list)
+        width = -(-width // 16) * 16  # bucket widths: fewer distinct shapes -> less allocator fragmentation
         ids = torch.full((len(batch), width), self.pad_id, dtype=torch.long)
         labels = torch.full((len(batch), width), -100, dtype=torch.long)
         mask = torch.zeros((len(batch), width), dtype=torch.long)
+        # Left padding: targets always sit at the right edge, so the LM head only has to be
+        # evaluated on the last few positions (see ``target_loss``), a large memory/time saving
+        # when the vocabulary is 50k+ and prompts are ~100 tokens.
         for i, (a, b) in enumerate(zip(ids_list, labels_list, strict=True)):
-            ids[i, : len(a)] = torch.tensor(a)
-            labels[i, : len(b)] = torch.tensor(b)
-            mask[i, : len(a)] = 1
+            n = len(a)
+            ids[i, width - n :] = torch.tensor(a)
+            labels[i, width - n :] = torch.tensor(b)
+            mask[i, width - n :] = 1
         return {"input_ids": ids, "attention_mask": mask, "labels": labels}

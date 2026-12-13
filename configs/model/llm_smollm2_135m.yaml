@@ -1,4 +1,6 @@
 base_model: HuggingFaceTB/SmolLM2-135M
 dtype: float32
-lr: 5.0e-5
-batch_size: 16
+amp: true
+lr: 1.0e-4
+batch_size: 8
+grad_accum: 2

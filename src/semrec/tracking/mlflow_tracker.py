@@ -13,6 +13,8 @@ class MLflowTracker:
     """Wraps MLflow. The import is lazy so tests and the API never pay for it."""
 
     def __init__(self, experiment: str, tracking_uri: str | None = None) -> None:
+        # MLflow >= 3 gates the plain file store behind this flag; the spec asks for a local file store.
+        os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
         import mlflow
 
         uri = tracking_uri or os.environ.get("MLFLOW_TRACKING_URI") or "file:./mlruns"

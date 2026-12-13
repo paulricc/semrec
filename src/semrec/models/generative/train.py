@@ -89,6 +89,23 @@ def device_memory_mb(device: torch.device) -> float:
     return 0.0
 
 
+def target_loss(model: Any, batch: dict[str, torch.Tensor]) -> torch.Tensor:
+    """Cross-entropy on target tokens only, computing logits just for the last K positions.
+
+    Batches are left padded, so every row's targets are within the last ``K`` positions where
+    ``K`` is the longest target. Equivalent to the standard shifted LM loss with -100 masking
+    (checked in a unit test) but never materialises (B, L, V) logits.
+    """
+    ids, mask, labels = batch["input_ids"], batch["attention_mask"], batch["labels"]
+    k = int((labels != -100).sum(dim=1).max())
+    pos = (mask.cumsum(dim=-1) - 1).clamp(min=0)
+    out = model(input_ids=ids, attention_mask=mask, position_ids=pos, logits_to_keep=k + 1)
+    logits = out.logits[:, :-1].float()
+    return torch.nn.functional.cross_entropy(
+        logits.reshape(-1, logits.size(-1)), labels[:, -k:].reshape(-1), ignore_index=-100
+    )
+
+
 @dataclass
 class TrainState:
     """Mutable training bookkeeping (also what a resume restores)."""
@@ -131,7 +148,7 @@ def run_phase(
     )
     steps_total = max(1, len(loader) * epochs_multiplier // cfg.grad_accum)
     params = [p for p in model.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay)
+    opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay, foreach=False)
     sched = _cosine(opt, steps_total, max(1, int(cfg.warmup_ratio * steps_total)))
     state = TrainState()
     ckpt = out_dir / f"ckpt_{name}.pt"
@@ -150,8 +167,9 @@ def run_phase(
             if state.step >= steps_total:
                 break
             batch = {k: v.to(device) for k, v in batch.items()}
-            loss = model(**batch).loss / cfg.grad_accum
-            loss.backward()
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=cfg.amp and device.type != "cpu"):
+                loss = target_loss(model, batch) / cfg.grad_accum
+            loss.backward()  # type: ignore[no-untyped-call]
             tokens += int(batch["attention_mask"].sum())
             micro += 1
             if micro % cfg.grad_accum:
@@ -161,7 +179,9 @@ def run_phase(
             sched.step()
             opt.zero_grad(set_to_none=True)
             state.step += 1
-            last_loss = float(loss) * cfg.grad_accum
+            if device.type == "mps" and state.step % 10 == 0:
+                torch.mps.empty_cache()  # 8 GB Macs hit the GPU working-set cap through fragmentation
+            last_loss = loss.detach().item() * cfg.grad_accum
             if state.step % 20 == 0:
                 tps = tokens / (time.perf_counter() - t0)
                 tracker.log_metrics(
@@ -227,7 +247,7 @@ def train_generative(
     if cfg.gradient_checkpointing:
         model.gradient_checkpointing_enable()
     model.to(device)
-    collate = Collator(tok, vocab)
+    collate = Collator(tok, vocab, cfg.max_seq_len)
     metrics: dict[str, float] = {"n_params": float(sum(p.numel() for p in model.parameters()))}
     best_dir = out_dir / "best"
     state_holder = TrainState()
@@ -235,7 +255,7 @@ def train_generative(
     def rec_for_val() -> GenerativeRecommender:
         return GenerativeRecommender(
             model, tok, vocab, catalog, device, cfg.max_prompt_items, cfg.include_titles_in_history,
-            cfg.extra_beams, cfg.infer_batch_size,
+            cfg.extra_beams, cfg.infer_batch_size, amp=cfg.amp,
         )  # fmt: skip
 
     def validate(state: TrainState) -> None:

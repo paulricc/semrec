@@ -99,6 +99,7 @@ class SASRecConfig(_Base):
     patience: int = 5
     max_len: int = 50
     weight_decay: float = 0.0
+    device: str = Field("auto", description="auto | cpu | cuda | mps")
 
 
 class LLMConfig(_Base):
@@ -112,6 +113,7 @@ class LLMConfig(_Base):
     tiny_heads: int = 2
     dtype: Literal["float32", "bfloat16"] = "float32"
     device: str = "auto"
+    amp: bool = Field(False, description="bf16 autocast with fp32 master weights (accelerators only).")
     gradient_checkpointing: bool = False
     lora: bool = False
     lora_r: int = 16
@@ -128,6 +130,7 @@ class LLMConfig(_Base):
     batch_size: int = 16
     grad_accum: int = 1
     max_prompt_items: int = 20
+    max_seq_len: int = Field(256, description="Tokens per training example; longest prompt prefix is cut first.")
     eval_every: int = 200
     val_users: int = 100
     resume: bool = True

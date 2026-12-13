@@ -95,3 +95,12 @@ omit = ["src/semrec/demo/*"]
 fail_under = 85
 show_missing = true
 exclude_lines = ["pragma: no cover", "if TYPE_CHECKING:", "raise NotImplementedError"]
+
+# Linux (CI, Docker) gets the small CPU-only torch wheels; macOS/Windows use PyPI wheels.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
