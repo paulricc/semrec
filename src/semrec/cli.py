@@ -9,7 +9,7 @@ from typing import Annotated
 
 import typer
 
-from semrec.config import load_config
+from semrec.config import load_config, load_serve_config
 from semrec.config.schema import Config
 from semrec.pipeline import Pipeline, finish
 from semrec.tracking import make_tracker
@@ -137,7 +137,7 @@ def serve(
     if model_dir:
         os.environ["SEMREC_MODEL_DIR"] = model_dir
     configure_logging(json_logs=True)
-    uvicorn.run(create_app(), host=host, port=port)
+    uvicorn.run(create_app(cfg=load_serve_config()), host=host, port=port)
 
 
 @app.command()

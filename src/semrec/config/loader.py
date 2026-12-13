@@ -9,7 +9,7 @@ from typing import Any
 
 import yaml
 
-from semrec.config.schema import Config
+from semrec.config.schema import Config, ServeConfig
 
 # Component key in a profile's ``components`` map -> (config subdir, target config key).
 COMPONENTS: dict[str, tuple[str, str]] = {
@@ -72,6 +72,13 @@ def parse_overrides(pairs: list[str]) -> dict[str, Any]:
             node = node.setdefault(p, {})
         node[parts[-1]] = value
     return out
+
+
+def load_serve_config(path: Path | None = None) -> ServeConfig:
+    """Serving settings from ``SEMREC_SERVE_CONFIG`` or ``configs/serve/default.yaml``."""
+    env = os.environ.get("SEMREC_SERVE_CONFIG")
+    p = path or (Path(env) if env else config_root() / "serve" / "default.yaml")
+    return ServeConfig.model_validate(_read_yaml(p) if p.exists() else {})
 
 
 def load_config(

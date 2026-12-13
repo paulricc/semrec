@@ -5,5 +5,6 @@ items: {embed_backend: sentence_transformers}
 sid: {codebook_size: 64, hidden_dims: [256, 128], latent_dim: 32, epochs: 300, batch_size: 256}
 eval: {max_users: 300, seeds: [0, 1, 2], bootstrap_resamples: 1000, eval_batch_size: 8, latency_requests: 12}
 sasrec: {epochs: 40, device: cpu}
+ease: {lambdas: [100.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0]}
 llm: {max_prompt_items: 15, max_examples_per_user: 4, phase1_epochs: 0.6, phase2_epochs: 1.0, extra_beams: 30, decode_k: 50, eval_every: 250, val_users: 60, infer_batch_size: 4}
 judge: {backend: ollama, model: "llama3.1:8b", n_users: 40}

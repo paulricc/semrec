@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Protocol
 
@@ -36,7 +37,7 @@ class ServingRecommender(Protocol):
 class PackagedRecommender:
     """Real implementation over ``artifacts/model/<hash>/``."""
 
-    def __init__(self, model_dir: Path, device: str = "auto") -> None:
+    def __init__(self, model_dir: Path, device: str | None = None) -> None:
         from transformers import AutoModelForCausalLM, AutoTokenizer
 
         self.dir = model_dir
@@ -44,7 +45,7 @@ class PackagedRecommender:
         self.meta = meta
         self.model_version = f"{meta['sid_method']}-{model_dir.name}"
         tok = AutoTokenizer.from_pretrained(model_dir / "hf")
-        dev = pick_device(device)
+        dev = pick_device(device or os.environ.get("SEMREC_DEVICE", "auto"))
         model = AutoModelForCausalLM.from_pretrained(model_dir / "hf").to(dev).eval()
         codes = np.load(model_dir / "sid_codes.npy")
         items = pl.read_parquet(model_dir / "items.parquet").sort("item_id")

@@ -163,7 +163,9 @@ def main() -> None:  # pragma: no cover - process entry point
     """``python -m semrec.serve.app``"""
     import uvicorn
 
-    cfg = ServeConfig()
+    from semrec.config import load_serve_config
+
+    cfg = load_serve_config()
     uvicorn.run(create_app(cfg=cfg), host=cfg.host, port=int(os.environ.get("PORT", cfg.port)))
 
 
