@@ -57,7 +57,7 @@ class MovieLensAdapter:
         target = dest / f"{self.name}.zip"
         if not target.exists():
             log.info("download_start", url=self.cfg.url)
-            urllib.request.urlretrieve(self.cfg.url, target)  # noqa: S310 - https URL from config
+            urllib.request.urlretrieve(self.cfg.url, target)
         digest = sha256_file(target)
         if self.cfg.sha256 and digest != self.cfg.sha256:
             raise ValueError(f"checksum mismatch for {target}: {digest} != {self.cfg.sha256}")
