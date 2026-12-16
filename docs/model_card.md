@@ -1,7 +1,7 @@
 # Model card: semrec generative recommender
 
 *Hand-written sections are marked **[manual]**; numeric tables are copied from
-`reports/<group>/results.md` produced by `semrec report` (see `reports/examples/`).*
+`reports/<group>/results.md` produced by `semrec report` .*
 
 ## Model details **[manual]**
 - **Type:** decoder-only LM with an extended vocabulary that generates the Semantic ID of the next
@@ -27,7 +27,7 @@ See `docs/data_card.md` and the generated card in `artifacts/data/<hash>/data_ca
 
 ## Metrics, slices and comparison
 <!-- METRICS:START -->
-*Inserted from the final report.*
+*Pending: the experiment is still running.*
 <!-- METRICS:END -->
 
 ## Popularity bias **[manual]**

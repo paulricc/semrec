@@ -11,7 +11,7 @@ tracked pipeline, a FastAPI service with fallback and telemetry, Docker images, 
 **LLM-as-judge** evaluation of recommendation lists.
 
 It is a portfolio project. The aim is a correct, well-measured system, not state of the art, and
-results are reported honestly (including where the generative model loses).
+results are reported as measured, including unfavourable ones.
 
 ## Architecture
 
@@ -78,7 +78,7 @@ uv run semrec demo --api-url http://localhost:8000          # Gradio on :7860
 | Profile | Data | LM | Compute | Purpose |
 |---|---|---|---|---|
 | `smoke` | synthetic (400 users, 160 items) | tiny random LM (2 layers) | CPU, < 1 min | CI, gates |
-| `dev` | MovieLens-32M, 2,000-user subsample | `SmolLM2-135M` full fine-tune | Apple M3 8 GB (MPS, bf16 autocast) | the results below |
+| `dev` | MovieLens-32M, 2,000-user subsample | `SmolLM2-135M` full fine-tune | Apple M3 8 GB (MPS, bf16 autocast) | the reported experiment |
 | `full` | MovieLens-32M, 50,000 users | `Qwen3-0.6B` full fine-tune, bf16 | one 24 GB NVIDIA GPU | the design target; **not run for this repo** |
 
 To reproduce the full profile on a rented GPU:
@@ -89,22 +89,27 @@ uv run semrec pipeline --profile full --ablations --tracker mlflow   # downloads
 uv run semrec report --profile full --update-readme
 ```
 
-## Results
+## Status and results
 
-The numbers below come from the **`dev` profile**: a laptop-scale run, *not* the full profile. They
-show that the system works and how it behaves, not how a 0.6B model behaves at 50k users.
-Everything is evaluated by full ranking over the whole catalog, with a user-level bootstrap.
+**The pipeline is complete and tested; the MovieLens experiment is still running.** Results will
+be added here once all seeds and ablations have finished, so that no single-seed number gets
+read as a finding. They will come from the `dev` profile, a laptop-scale run, evaluated by full
+ranking over the whole catalog with user-level bootstrap confidence intervals.
 
 <!-- RESULTS:START -->
-*Results are inserted here by `semrec report --update-readme`.*
+*Pending.*
 <!-- RESULTS:END -->
 
-Full tables (slices, ablations, SID quality, latency, LLM-judge, environment) are in
-[`reports/examples/`](reports/examples).
+### Two bugs worth knowing about
 
-## What I learned / limitations
+Both passed the type checker and the tests, and both produced plausible-looking runs.
 
-*(Filled in after the final run; see the project write-up for the discussion.)*
+- **The generative model ignored the user's history.** New Semantic ID tokens were initialised
+  almost identical and never separated. The loss did not change when histories were swapped
+  between users ([ADR 0002](docs/adr/0002-new-token-init.md)).
+- **The SASRec baseline was broken twice.** Left padding produced NaN at inference, and PyTorch's
+  default embedding scale stopped it training on MovieLens. A weak baseline would have flattered
+  the generative model.
 
 ## Evaluating with an LLM judge
 
