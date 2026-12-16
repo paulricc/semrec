@@ -1,4 +1,7 @@
+from types import SimpleNamespace
+
 import numpy as np
+import pytest
 import torch
 
 from semrec.config.schema import LLMConfig
@@ -13,6 +16,7 @@ from semrec.models.generative.tokenizer_ext import (
     SID_CLOSE,
     SID_OPEN,
     extend_tokenizer_and_model,
+    init_new_embeddings,
     level_token,
     sid_to_string,
     sid_token_strings,
@@ -128,3 +132,15 @@ def test_target_loss_matches_standard_masked_lm_loss() -> None:
         got = target_loss(model, batch)
     assert torch.allclose(ref, got, atol=1e-4), (float(ref), float(got))
     assert batch["input_ids"].shape[1] % 16 == 0 and (batch["attention_mask"][:, -1] == 1).all()  # left padded
+
+
+def test_new_token_rows_are_as_distinct_as_existing_ones() -> None:
+    emb = torch.nn.Embedding(600, 32)
+    model = SimpleNamespace(get_input_embeddings=lambda: emb, get_output_embeddings=lambda: None)
+
+    init_new_embeddings(model, old_vocab=400, seed=0)
+
+    def spread(w: torch.Tensor) -> float:
+        return float((w - w.mean(dim=0)).std())
+
+    assert spread(emb.weight[400:]) == pytest.approx(spread(emb.weight[:400]), rel=0.2)

@@ -1,4 +1,4 @@
-# 0002. Initialising new SID token embeddings to mean + noise
+# 0002. Initialising new SID token embeddings to mean + scaled noise
 
 - Status: accepted
 - Date: 2026-12-13
@@ -10,9 +10,13 @@ far from the existing embedding cloud and produce large, noisy logits in the fir
 
 ## Decision
 Initialise each new row to the mean of the existing embedding rows plus Gaussian noise with
-standard deviation `0.02 x std(existing rows)`. The mean keeps new tokens in-distribution;
-the noise breaks the symmetry so tokens can differentiate. Applied to the input embedding and,
-if untied, to `lm_head`. Phase 1 (alignment) then teaches the rows what they mean.
+standard deviation `1.0 x std(existing rows)`, so new tokens are as far apart from each other
+as existing tokens are. Applied to the input embedding and, if untied, to `lm_head`.
+
+The first version used `0.02 x std`. On the MovieLens dev run the SID rows were then still
+nearly identical after training (spread 0.004 against 0.10 for text tokens), the code
+positions scored close to `ln(K)`, and the loss did not change when a user's history was
+swapped for another user's: the model was ignoring its input.
 
 ## Alternatives
 - *Random normal*: simple, but the scale is unrelated to the pretrained embedding scale.
@@ -21,7 +25,7 @@ if untied, to `lm_head`. Phase 1 (alignment) then teaches the rows what they mea
 - *Copy the embedding of a related existing token*: no principled mapping exists.
 
 ## Consequences
-Every new token starts almost identical, so Phase 1 is not optional in spirit: without it the
-model must learn token identity from next-item loss alone. The "no Phase 1" ablation measures
-this. With LoRA, embeddings and `lm_head` must be fully trainable (`modules_to_save`), which is
-enforced by a test.
+Early logits over the new tokens are noisier than with a near-identical start. With LoRA,
+embeddings and `lm_head` must be fully trainable (`modules_to_save`), which is enforced by a
+test. After training, check that the loss on code positions depends on the history before
+reading the recommendation metrics.

@@ -41,7 +41,7 @@ when stage logic changes in a way that should invalidate caches.
 
 1. **Vocabulary extension.** `<a_0..K-1>`, `<b_..>`, `<c_..>`, `<d_0..max_dedup>`, `<sid>`,
    `</sid>` are added as special (atomic) tokens; embeddings are resized and the new rows set to
-   mean + noise (ADR 0002).
+   mean + scaled noise (ADR 0002).
 2. **Phase 1, alignment.** Mixed `title -> SID` and `SID -> title` tasks teach the new rows what
    they mean.
 3. **Phase 2, next item.** For each user, sliding windows over the *training* history:

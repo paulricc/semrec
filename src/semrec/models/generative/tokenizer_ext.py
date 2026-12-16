@@ -1,7 +1,7 @@
 """Vocabulary extension: one new token per (level, code) plus ``<sid>``/``</sid>`` delimiters.
 
 See ``docs/adr/0002-new-token-init.md`` for why new rows start at the mean of the existing
-embeddings plus small noise.
+embeddings plus noise at the same scale.
 """
 
 from __future__ import annotations
@@ -87,11 +87,12 @@ def make_vocab(tok: Any, levels: int, codebook_size: int, max_dedup: int) -> SID
 
 
 @torch.no_grad()
-def init_new_embeddings(model: Any, old_vocab: int, seed: int, noise: float = 0.02) -> None:
+def init_new_embeddings(model: Any, old_vocab: int, seed: int, noise: float = 1.0) -> None:
     """Set new rows to mean(old rows) + N(0, noise * std(old rows)).
 
-    The mean keeps new tokens inside the existing embedding cloud (stable early logits);
-    the noise breaks the symmetry so tokens can differentiate. Applied to the input
+    The mean and scale keep new tokens inside the existing embedding cloud; the noise has to
+    be as large as the spread between existing rows, or short runs never tell the new tokens
+    apart. Applied to the input
     embedding and, when untied, to ``lm_head``.
     """
     gen = torch.Generator().manual_seed(seed)
