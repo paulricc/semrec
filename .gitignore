@@ -18,3 +18,9 @@ reports/*
 *.bin
 *.pt
 CLAUDE.local.md
+
+# local working notes and run output
+SPEC.md
+HANDOFF.md
+logs/
+*.log

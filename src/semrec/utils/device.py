@@ -19,7 +19,7 @@ def pick_device(preferred: str = "auto") -> torch.device:
 
 
 def describe_hardware() -> dict[str, str]:
-    """Hardware string recorded next to every latency number (§9.2)."""
+    """Hardware string recorded next to every latency number."""
     info = {
         "platform": platform.platform(),
         "machine": platform.machine(),

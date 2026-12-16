@@ -68,7 +68,7 @@ class SIDConfig(_Base):
 
 
 class EvalConfig(_Base):
-    """Shared evaluation protocol (§9)."""
+    """Shared evaluation protocol."""
 
     ks: list[int] = Field(default_factory=lambda: [10, 50])
     max_users: int | None = Field(None, description="Seeded cap on evaluated users, same for all models.")

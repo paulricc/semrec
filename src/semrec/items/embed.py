@@ -36,7 +36,7 @@ def hash_embed(texts: list[str], dim: int) -> np.ndarray:
 
 
 def cache_key(model: str, template: str, texts: list[str]) -> str:
-    """Hash of (model name, text template, item table) as required by §7.2."""
+    """Hash of (model name, text template, item table)."""
     h = hashlib.sha256()
     h.update(model.encode())
     h.update(template.encode())

@@ -1,4 +1,4 @@
-"""The one evaluation protocol shared by every model (§9.1).
+"""The one evaluation protocol shared by every model.
 
 Full ranking over the whole catalog, no sampled negatives (Krichene & Rendle, 2020);
 history items are excluded for every model; all models see the same users, histories and

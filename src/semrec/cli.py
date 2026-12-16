@@ -81,7 +81,7 @@ def pipeline(
     sets: Sets = None,
     force: Force = False,
     tracker: Tracking = "noop",
-    ablations: Annotated[bool, typer.Option(help="Also run the §8.3 ablations")] = False,
+    ablations: Annotated[bool, typer.Option(help="Also run the ablations")] = False,
     lora: Annotated[bool, typer.Option(help="Include the optional LoRA ablation")] = False,
     judge: Annotated[bool, typer.Option(help="Run the LLM-as-judge stage")] = True,
     group: Annotated[str, typer.Option(help="Report group name under reports/")] = "latest",

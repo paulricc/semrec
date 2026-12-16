@@ -1,4 +1,4 @@
-"""``semrec report``: results.md + results.json from the stored ranked lists (§9.4).
+"""``semrec report``: results.md + results.json from the stored ranked lists.
 
 Every number is recomputed from the saved ranked lists with the shared protocol, so the
 report cannot drift from what models actually returned.

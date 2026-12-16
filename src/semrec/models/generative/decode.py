@@ -1,4 +1,4 @@
-"""Constrained beam search over the SID trie (§8.2).
+"""Constrained beam search over the SID trie.
 
 A ``prefix_allowed_tokens_fn`` backed by :class:`SIDTrie` guarantees that every generated
 sequence is a real item's SID, so the invalid-output rate is 0 by construction. The

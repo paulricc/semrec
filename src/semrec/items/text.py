@@ -1,6 +1,6 @@
 """Deterministic item text from content fields only.
 
-Leakage rule (§6.3): the text must never include interaction statistics (counts, ratings,
+Leakage rule: the text must never include interaction statistics (counts, ratings,
 popularity), otherwise semantic IDs would smuggle collaborative signal into "content".
 """
 

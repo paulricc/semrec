@@ -1,4 +1,4 @@
-"""User slices by target/history properties (§9.2)."""
+"""User slices by target/history properties."""
 
 from __future__ import annotations
 

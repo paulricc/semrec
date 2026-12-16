@@ -1,4 +1,4 @@
-"""SID quality metrics (§7.5): utilisation, perplexity, collisions, semantic coherence."""
+"""SID quality metrics: utilisation, perplexity, collisions, semantic coherence."""
 
 from __future__ import annotations
 
@@ -64,7 +64,7 @@ def sid_quality(
     recon: dict[str, float],
     seed: int,
 ) -> dict[str, float]:
-    """All §7.5 metrics merged into one flat dict."""
+    """All SID quality metrics merged into one flat dict."""
     genres = items.sort("item_id")["genres"].to_list()
     out: dict[str, float] = {}
     out.update(level_stats(codes3, k))

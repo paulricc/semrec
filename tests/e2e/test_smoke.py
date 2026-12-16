@@ -1,4 +1,4 @@
-"""End-to-end smoke: pipeline -> report -> regression gates -> API call on the packaged model (§9.5)."""
+"""End-to-end smoke: pipeline -> report -> regression gates -> API call on the packaged model."""
 
 import json
 from pathlib import Path

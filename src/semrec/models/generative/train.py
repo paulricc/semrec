@@ -1,4 +1,4 @@
-"""Two-phase fine-tuning of the base LM with SID tokens (§8.2).
+"""Two-phase fine-tuning of the base LM with SID tokens.
 
 Phase 1 aligns new SID tokens with item text (title<->SID). Phase 2 trains next-item
 prediction from interaction histories, starting from the Phase 1 weights. The loss covers

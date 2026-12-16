@@ -79,7 +79,7 @@ uv run semrec demo --api-url http://localhost:8000          # Gradio on :7860
 |---|---|---|---|---|
 | `smoke` | synthetic (400 users, 160 items) | tiny random LM (2 layers) | CPU, < 1 min | CI, gates |
 | `dev` | MovieLens-32M, 2,000-user subsample | `SmolLM2-135M` full fine-tune | Apple M3 8 GB (MPS, bf16 autocast) | the results below |
-| `full` | MovieLens-32M, 50,000 users | `Qwen3-0.6B` full fine-tune, bf16 | one 24 GB NVIDIA GPU | the SPEC target; **not run for this repo** |
+| `full` | MovieLens-32M, 50,000 users | `Qwen3-0.6B` full fine-tune, bf16 | one 24 GB NVIDIA GPU | the design target; **not run for this repo** |
 
 To reproduce the full profile on a rented GPU:
 

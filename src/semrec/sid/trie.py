@@ -1,4 +1,4 @@
-"""Prefix trie over valid SID token sequences, used for constrained decoding (§7.6)."""
+"""Prefix trie over valid SID token sequences, used for constrained decoding."""
 
 from __future__ import annotations
 

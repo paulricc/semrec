@@ -1,4 +1,4 @@
-"""FastAPI app factory for ``/v1`` (§11)."""
+"""FastAPI app factory for ``/v1``."""
 
 from __future__ import annotations
 

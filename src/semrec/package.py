@@ -1,4 +1,4 @@
-"""Model packaging: everything the serving layer needs in one directory (§10).
+"""Model packaging: everything the serving layer needs in one directory.
 
 ``artifacts/model/<hash>/`` holds weights, the extended tokenizer, ``sid_map.parquet``, the
 trie, the resolved config and ``model_card.md``. Serving loads *only* this directory.

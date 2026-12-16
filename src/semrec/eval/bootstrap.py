@@ -1,4 +1,4 @@
-"""User-level bootstrap confidence intervals and paired significance tests (§9.3)."""
+"""User-level bootstrap confidence intervals and paired significance tests."""
 
 from __future__ import annotations
 
