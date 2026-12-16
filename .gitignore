@@ -6,9 +6,9 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
-data/
-artifacts/
-mlruns/
+/data/
+/artifacts/
+/mlruns/
 mlflow.db
 reports/*
 !reports/examples/
@@ -22,5 +22,5 @@ CLAUDE.local.md
 # local working notes and run output
 SPEC.md
 HANDOFF.md
-logs/
+/logs/
 *.log
