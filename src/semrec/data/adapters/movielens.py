@@ -112,6 +112,8 @@ class MovieLensAdapter:
             schema={"item_id": pl.Int64, "title": pl.String, "year": pl.Int64, "genres": pl.List(pl.String)},
         )
         out = items.join(tag_lists.rename({"movieId": "item_id"}), on="item_id", how="left")
-        return out.with_columns(pl.col("tags").fill_null([])).select(
-            "item_id", "title", "year", "genres", "tags"
-        ).with_columns(pl.col("tags").cast(pl.List(pl.String)))
+        return (
+            out.with_columns(pl.col("tags").fill_null([]))
+            .select("item_id", "title", "year", "genres", "tags")
+            .with_columns(pl.col("tags").cast(pl.List(pl.String)))
+        )

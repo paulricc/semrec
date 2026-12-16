@@ -24,9 +24,7 @@ class Split:
 def _sequences(df: pl.DataFrame) -> dict[int, tuple[list[int], list[int]]]:
     """user -> (items, timestamps), sorted by (timestamp, item_id)."""
     ordered = df.sort(["user_id", "timestamp", "item_id"])
-    grouped = ordered.group_by("user_id", maintain_order=True).agg(
-        pl.col("item_id"), pl.col("timestamp")
-    )
+    grouped = ordered.group_by("user_id", maintain_order=True).agg(pl.col("item_id"), pl.col("timestamp"))
     return {
         int(u): (items, ts)
         for u, items, ts in zip(
