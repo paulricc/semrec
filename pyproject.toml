@@ -1,6 +1,6 @@
 [project]
 name = "semrec"
-version = "0.1.0"
+version = "0.1.1"
 description = "Generative recommender with Semantic IDs: RQ-VAE item codes, an extended-vocabulary LLM, constrained decoding, rigorous evaluation and serving."
 readme = "README.md"
 requires-python = ">=3.12,<3.14"

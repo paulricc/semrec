@@ -1,6 +1,7 @@
 import numpy as np
 import polars as pl
 import pytest
+import torch
 
 from semrec.config.schema import SASRecConfig
 from semrec.eval.protocol import build_eval_set, evaluate, validate_ranked
@@ -83,3 +84,18 @@ def test_slice_masks() -> None:
         True,
     ]
     assert m["short_history"].tolist() == [True, False, True]
+
+
+def test_sasrec_left_padding_does_not_change_scores() -> None:
+    """A short history must score the same however much left padding precedes it."""
+    short = SASRec(30, SASRecConfig(hidden=16, max_len=3), seed=0, device="cpu")
+    long = SASRec(30, SASRecConfig(hidden=16, max_len=8), seed=0, device="cpu")
+    state = short.net.state_dict()
+    # Positions align from the right.
+    state["pos_emb.weight"] = torch.cat([torch.zeros(5, 16), state["pos_emb.weight"]])
+    long.net.load_state_dict(state)
+    a, b = short.scores([[1, 2, 3]]), long.scores([[1, 2, 3]])
+
+    seen = np.isneginf(a)
+    assert np.abs(a[~seen]).max() > 0
+    np.testing.assert_allclose(a[~seen], b[~seen], rtol=1e-5)

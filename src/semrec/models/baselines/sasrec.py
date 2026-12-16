@@ -43,12 +43,20 @@ class SASRecNet(nn.Module):
         _, length = seq.shape
         pos = torch.arange(length, device=seq.device)
         x = self.drop(self.item_emb(seq) * self.cfg.hidden**0.5 + self.pos_emb(pos))
-        causal = torch.triu(torch.ones(length, length, dtype=torch.bool, device=seq.device), 1)
-        pad = seq == 0
-        # Left padding can leave an all-masked row for pad positions -> NaN; zero those out.
-        h = self.encoder(x, mask=causal, src_key_padding_mask=pad)
-        h = torch.nan_to_num(h)
+        h = self.encoder(x, mask=self._attention_mask(seq))
         return torch.as_tensor(self.norm(h))
+
+    def _attention_mask(self, seq: torch.Tensor) -> torch.Tensor:
+        """(B * heads, L, L) mask, True = blocked: future positions and padding keys.
+
+        Every position may attend to itself, so no row is fully blocked: a fully blocked row
+        yields NaN, which spreads to real positions through the following layers.
+        """
+        length = seq.shape[1]
+        ones = torch.ones(length, length, dtype=torch.bool, device=seq.device)
+        blocked = torch.triu(ones, 1) | (seq == 0)[:, None, :]
+        blocked &= ~torch.eye(length, dtype=torch.bool, device=seq.device)
+        return blocked.repeat_interleave(self.cfg.heads, dim=0)
 
     def item_logits(self, h: torch.Tensor) -> torch.Tensor:
         """Dot product with item embeddings (padding row dropped): (..., n_items)."""
