@@ -1,0 +1,8 @@
+adapter: movielens
+name: ml-32m
+url: https://files.grouplens.org/datasets/movielens/ml-32m.zip
+sha256: e4a68655d7386b8f95f2f2424b2ff975dfdd15ffd59e0d864a14dca43e99d6ee
+raw_dir: data/raw
+k_core: 5
+max_history: 50
+tags_top_n: 10
