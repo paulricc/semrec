@@ -37,6 +37,10 @@ class SASRecNet(nn.Module):
         self.encoder = nn.TransformerEncoder(layer, cfg.layers, enable_nested_tensor=False)
         self.norm = nn.LayerNorm(cfg.hidden)
         self.drop = nn.Dropout(cfg.dropout)
+        with torch.no_grad():
+            for emb in (self.item_emb, self.pos_emb):
+                emb.weight.normal_(0.0, cfg.init_std)
+            self.item_emb.weight[0].zero_()
 
     def forward(self, seq: torch.Tensor) -> torch.Tensor:
         """(B, L) item ids (0 = pad, left padded) -> (B, L, H) hidden states."""

@@ -98,4 +98,12 @@ def test_sasrec_left_padding_does_not_change_scores() -> None:
 
     seen = np.isneginf(a)
     assert np.abs(a[~seen]).max() > 0
-    np.testing.assert_allclose(a[~seen], b[~seen], rtol=1e-5)
+    np.testing.assert_allclose(a[~seen], b[~seen], rtol=1e-5, atol=1e-6)
+
+
+def test_sasrec_embeddings_start_at_configured_scale() -> None:
+    net = SASRec(500, SASRecConfig(hidden=32, init_std=0.02), seed=0, device="cpu").net
+
+    assert net.item_emb.weight[1:].std().item() == pytest.approx(0.02, rel=0.1)
+    assert net.pos_emb.weight.std().item() == pytest.approx(0.02, rel=0.1)
+    assert not net.item_emb.weight[0].any()

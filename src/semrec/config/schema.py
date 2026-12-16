@@ -99,6 +99,9 @@ class SASRecConfig(_Base):
     patience: int = 5
     max_len: int = 50
     weight_decay: float = 0.0
+    init_std: float = Field(
+        0.02, description="Std of the initial item and position embeddings (PyTorch's 1.0 does not train)"
+    )
     device: str = Field("auto", description="auto | cpu | cuda | mps")
 
 
