@@ -31,6 +31,20 @@ The manifest records inputs, outputs, config, git SHA (`+dirty` if uncommitted),
 package versions and the stage's metrics. The "code version" is the package version; bump it
 when stage logic changes in a way that should invalidate caches.
 
+### Interrupted runs
+A stage may keep checkpoints in `<hash>.tmp/resume/`. That directory is the only thing a re-run
+keeps after a crash, and it is deleted on success or with `--force`. LLM training writes a
+checkpoint every 100 steps and after each validation, and a resumed run skips the batches it has
+already seen, so it ends with the same weights up to numerical noise.
+
+`artifacts_mirror_dir` names an optional second root, such as a mounted Google Drive. Finished
+stages are copied to it and restored from it, which is what lets work survive a lost Colab
+machine. Checkpoints are not mirrored: they are 1.6 GB each and would fill a free Drive.
+
+### Number format
+bf16 autocast is used only on GPUs that support it natively. A T4 (free Colab) only emulates it,
+so training and decoding run there in fp32.
+
 ### Layered configuration
 `configs/profiles/<profile>.yaml` names components (`data`, `sid`, `llm`, `sasrec`, `ease`,
 `serve`) loaded from `configs/<kind>/<name>.yaml`; the profile's own keys override them and

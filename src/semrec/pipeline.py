@@ -42,7 +42,9 @@ class Pipeline:
         self.cfg = cfg
         self.tracker = tracker
         self.force = force
-        self.store = ArtifactStore(Path(cfg.artifacts_dir))
+        self.store = ArtifactStore(
+            Path(cfg.artifacts_dir), Path(cfg.artifacts_mirror_dir) if cfg.artifacts_mirror_dir else None
+        )
         self.runs: dict[str, StageResult] = {}
 
     def _stage(
