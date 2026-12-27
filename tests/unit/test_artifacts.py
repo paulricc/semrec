@@ -1,6 +1,8 @@
 from pathlib import Path
 
-from semrec.artifacts import ArtifactStore, Manifest, stage_hash
+import pytest
+
+from semrec.artifacts import RESUME_DIR, ArtifactStore, Manifest, stage_hash
 from semrec.tracking import NoopTracker
 
 
@@ -48,3 +50,48 @@ def test_noop_tracker_records_in_memory() -> None:
         t.log_params({"a": 1})
         t.log_metrics({"m": 2.0}, step=3)
     assert t.params == {"a": 1} and t.metrics == [("m", 2.0, 3)]
+
+
+def test_restart_keeps_only_resume_files(tmp_path: Path) -> None:
+    store = ArtifactStore(tmp_path)
+    seen: list[list[str]] = []
+
+    def fn(out: Path) -> None:
+        seen.append(sorted(p.name for p in out.iterdir()))
+        (out / RESUME_DIR).mkdir(exist_ok=True)
+        (out / RESUME_DIR / "ckpt.pt").write_text("state")
+        (out / "partial.txt").write_text("x")
+        if len(seen) == 1:
+            raise RuntimeError("out of memory")
+
+    with pytest.raises(RuntimeError):
+        store.run_stage("s", {}, {}, fn)
+    r = store.run_stage("s", {}, {}, fn)
+    assert seen == [[], [RESUME_DIR]]
+    assert not (r.path / RESUME_DIR).exists() and RESUME_DIR not in Manifest.read(r.path).outputs
+    store.run_stage("s", {}, {}, fn, force=True)
+    assert seen[2] == []
+
+
+def _write_one(out: Path) -> None:
+    (out / "f.txt").write_text("x")
+
+
+def _must_not_run(out: Path) -> None:
+    raise AssertionError("stage should have been restored")
+
+
+def test_finished_stage_is_restored_from_mirror(tmp_path: Path) -> None:
+    mirror = tmp_path / "drive"
+    first = ArtifactStore(tmp_path / "vm1", mirror).run_stage("s", {}, {}, _write_one)
+    assert (mirror / "s" / first.hash / "manifest.json").exists()
+    r = ArtifactStore(tmp_path / "vm2", mirror).run_stage("s", {}, {}, _must_not_run)
+    assert r.cached and (r.path / "f.txt").read_text() == "x"
+
+
+def test_incomplete_mirror_copy_is_not_restored(tmp_path: Path) -> None:
+    mirror = tmp_path / "drive"
+    first = ArtifactStore(tmp_path / "vm1", mirror).run_stage("s", {}, {}, _write_one)
+    (mirror / "s" / first.hash / "f.txt").unlink()
+    r = ArtifactStore(tmp_path / "vm2", mirror).run_stage("s", {}, {}, _write_one)
+    assert not r.cached and (mirror / "s" / first.hash / "f.txt").exists()

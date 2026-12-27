@@ -7,6 +7,7 @@ target tokens only (see :class:`Collator`).
 
 from __future__ import annotations
 
+import gc
 import math
 import time
 from dataclasses import dataclass
@@ -17,17 +18,23 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
+from semrec.artifacts.store import RESUME_DIR
 from semrec.config.schema import LLMConfig
 from semrec.eval.protocol import EvalSet, evaluate
 from semrec.models.generative.datasets import Collator, Example, ItemCatalog
 from semrec.models.generative.decode import GenerativeRecommender
 from semrec.models.generative.tokenizer_ext import SIDVocab, extend_tokenizer_and_model
 from semrec.tracking.base import Tracker
-from semrec.utils.device import pick_device
+from semrec.utils.device import pick_device, use_autocast
 from semrec.utils.logging import get_logger
 from semrec.utils.seed import seed_everything
 
 log = get_logger(__name__)
+
+CHECKPOINT_EVERY = 100
+"""Optimiser steps between checkpoints. Not a config field: it does not affect results, and
+stage hashes cover every ``LLMConfig`` field."""
+LOG_EVERY = 20
 
 _DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
 
@@ -112,6 +119,26 @@ class TrainState:
 
     step: int = 0
     best_ndcg: float = -1.0
+    tokens: int = 0
+    seconds: float = 0.0
+    last_loss: float = float("nan")
+
+
+def _release_accelerator_memory(device: torch.device) -> None:
+    """Free cached accelerator memory (validation decoding leaves a lot behind on 8 GB Macs)."""
+    gc.collect()
+    if device.type == "mps":
+        torch.mps.empty_cache()
+    elif device.type == "cuda":
+        torch.cuda.empty_cache()
+
+
+def _save_checkpoint(path: Path, blob: dict[str, Any]) -> None:
+    """Write then rename, so a crash mid-write keeps the previous checkpoint."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    torch.save(blob, part)
+    part.replace(path)
 
 
 def _cosine(opt: torch.optim.Optimizer, total: int, warmup: int) -> torch.optim.lr_scheduler.LambdaLR:
@@ -133,10 +160,16 @@ def run_phase(
     seed: int,
     tracker: Tracker,
     out_dir: Path,
+    state: TrainState,
     on_eval: Any = None,
     epochs_multiplier: int = 1,
 ) -> dict[str, float]:
-    """One training phase: AdamW, cosine+warmup, grad clip 1.0, optional periodic validation."""
+    """One training phase: AdamW, cosine+warmup, grad clip 1.0, optional periodic validation.
+
+    ``state`` is updated in place. A checkpoint in ``out_dir/RESUME_DIR`` is picked up first:
+    batches already trained on are skipped, so a resumed run sees the same data as an
+    uninterrupted one. A finished phase leaves a weights-only checkpoint and is not repeated.
+    """
     if not examples:
         return {}
     loader: DataLoader[Any] = DataLoader(
@@ -150,27 +183,38 @@ def run_phase(
     params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=cfg.lr, weight_decay=cfg.weight_decay, foreach=False)
     sched = _cosine(opt, steps_total, max(1, int(cfg.warmup_ratio * steps_total)))
-    state = TrainState()
-    ckpt = out_dir / f"ckpt_{name}.pt"
+    ckpt = out_dir / RESUME_DIR / f"ckpt_{name}.pt"
     if cfg.resume and ckpt.exists():
         blob = torch.load(ckpt, map_location="cpu", weights_only=False)
         model.load_state_dict(blob["model"])
-        opt.load_state_dict(blob["opt"])
-        sched.load_state_dict(blob["sched"])
-        state = TrainState(**blob["state"])
+        if "opt" in blob:
+            opt.load_state_dict(blob["opt"])
+            sched.load_state_dict(blob["sched"])
+        vars(state).update(blob["state"])
+        del blob
         log.info("resumed", phase=name, step=state.step)
     model.train()
-    tokens, t0, micro = 0, time.perf_counter(), 0
-    last_loss = float("nan")
+    t0, micro, skip = time.perf_counter() - state.seconds, 0, state.step * cfg.grad_accum
+
+    def checkpoint(done: bool = False) -> None:
+        state.seconds = time.perf_counter() - t0
+        blob = {"model": model.state_dict(), "state": vars(state)}
+        if not done:
+            blob |= {"opt": opt.state_dict(), "sched": sched.state_dict()}
+        _save_checkpoint(ckpt, blob)
+
     for _ in range(epochs_multiplier):
         for batch in loader:
             if state.step >= steps_total:
                 break
+            if micro < skip:
+                micro += 1
+                continue
             batch = {k: v.to(device) for k, v in batch.items()}
-            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=cfg.amp and device.type != "cpu"):
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=use_autocast(cfg.amp, device)):
                 loss = target_loss(model, batch) / cfg.grad_accum
             loss.backward()  # type: ignore[no-untyped-call]
-            tokens += int(batch["attention_mask"].sum())
+            state.tokens += int(batch["attention_mask"].sum())
             micro += 1
             if micro % cfg.grad_accum:
                 continue
@@ -181,12 +225,12 @@ def run_phase(
             state.step += 1
             if device.type == "mps" and state.step % 10 == 0:
                 torch.mps.empty_cache()  # 8 GB Macs hit the GPU working-set cap through fragmentation
-            last_loss = loss.detach().item() * cfg.grad_accum
-            if state.step % 20 == 0:
-                tps = tokens / (time.perf_counter() - t0)
+            state.last_loss = loss.detach().item() * cfg.grad_accum
+            if state.step % LOG_EVERY == 0:
+                tps = state.tokens / (time.perf_counter() - t0)
                 tracker.log_metrics(
                     {
-                        f"{name}/loss": last_loss,
+                        f"{name}/loss": state.last_loss,
                         f"{name}/tokens_per_sec": tps,
                         f"{name}/mem_mb": device_memory_mb(device),
                     },
@@ -197,28 +241,25 @@ def run_phase(
                     phase=name,
                     step=state.step,
                     of=steps_total,
-                    loss=round(last_loss, 4),
+                    loss=round(state.last_loss, 4),
                     tok_s=int(tps),
                 )
-            if on_eval is not None and cfg.eval_every > 0 and state.step % cfg.eval_every == 0:
+            validated = on_eval is not None and cfg.eval_every > 0 and state.step % cfg.eval_every == 0
+            if validated:
+                _release_accelerator_memory(device)
                 on_eval(state)
+                _release_accelerator_memory(device)
                 model.train()
-                torch.save(
-                    {
-                        "model": model.state_dict(),
-                        "opt": opt.state_dict(),
-                        "sched": sched.state_dict(),
-                        "state": vars(state),
-                    },
-                    ckpt,
-                )
-    elapsed = time.perf_counter() - t0
+            if state.step < steps_total and (validated or state.step % CHECKPOINT_EVERY == 0):
+                checkpoint()
+    if state.step > skip // cfg.grad_accum:
+        checkpoint(done=True)
     return {
-        f"{name}_final_loss": last_loss,
-        f"{name}_tokens_per_sec": tokens / max(elapsed, 1e-9),
+        f"{name}_final_loss": state.last_loss,
+        f"{name}_tokens_per_sec": state.tokens / max(state.seconds, 1e-9),
         f"{name}_peak_mem_mb": device_memory_mb(device),
         f"{name}_steps": float(state.step),
-        f"{name}_seconds": elapsed,
+        f"{name}_seconds": state.seconds,
     }
 
 
@@ -249,8 +290,8 @@ def train_generative(
     model.to(device)
     collate = Collator(tok, vocab, cfg.max_seq_len)
     metrics: dict[str, float] = {"n_params": float(sum(p.numel() for p in model.parameters()))}
-    best_dir = out_dir / "best"
-    state_holder = TrainState()
+    best_dir = out_dir / RESUME_DIR / "best"
+    phase1_state, phase2_state = TrainState(), TrainState()
 
     def rec_for_val() -> GenerativeRecommender:
         return GenerativeRecommender(
@@ -265,12 +306,12 @@ def train_generative(
         ndcg = float(evaluate(rec_for_val(), val_set).per_user["ndcg@10"].mean())
         tracker.log_metrics({"val/ndcg@10": ndcg}, step=state.step)
         log.info("validation", step=state.step, ndcg10=ndcg)
-        if ndcg > state_holder.best_ndcg:
-            state_holder.best_ndcg = ndcg
+        if ndcg > state.best_ndcg:
+            state.best_ndcg = ndcg
             _save(model, tok, best_dir)
 
     if cfg.phase1:
-        metrics.update(run_phase("phase1", model, phase1, collate, cfg, device, seed, tracker, out_dir))
+        metrics.update(run_phase("phase1", model, phase1, collate, cfg, device, seed, tracker, out_dir, phase1_state))
     metrics.update(
         run_phase(
             "phase2",
@@ -282,17 +323,16 @@ def train_generative(
             seed + 1,
             tracker,
             out_dir,
+            phase2_state,
             on_eval=validate,
         )
     )
     model.eval()
-    validate(TrainState(step=int(metrics.get("phase2_steps", 0))))  # always validate the final weights
+    validate(phase2_state)  # always validate the final weights
     if best_dir.exists():
         model = _load_best(model, best_dir, device)
-    metrics["best_val_ndcg@10"] = state_holder.best_ndcg
+    metrics["best_val_ndcg@10"] = phase2_state.best_ndcg
     _save(model, tok, out_dir / "hf")
-    for p in out_dir.glob("ckpt_*.pt"):
-        p.unlink()
     return metrics, model, tok, vocab
 
 
@@ -309,7 +349,4 @@ def _load_best(model: Any, best_dir: Path, device: torch.device) -> Any:
     del model
     best = AutoModelForCausalLM.from_pretrained(best_dir).to(device)
     best.eval()
-    import shutil
-
-    shutil.rmtree(best_dir)
     return best

@@ -173,6 +173,9 @@ class Config(_Base):
     profile: str = "smoke"
     seed: int = 0
     artifacts_dir: str = "artifacts"
+    artifacts_mirror_dir: str = Field(
+        "", description="Second copy of finished stages, e.g. on a mounted Google Drive; empty disables it."
+    )
     reports_dir: str = "reports"
     data: DataConfig = Field(default_factory=DataConfig)
     items: ItemsConfig = Field(default_factory=ItemsConfig)

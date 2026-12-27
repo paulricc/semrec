@@ -81,12 +81,16 @@ uv run semrec demo --api-url http://localhost:8000          # Gradio on :7860
 | `dev` | MovieLens-32M, 2,000-user subsample | `SmolLM2-135M` full fine-tune | Apple M3 8 GB (MPS, bf16 autocast) | the reported experiment |
 | `full` | MovieLens-32M, 50,000 users | `Qwen3-0.6B` full fine-tune, bf16 | one 24 GB NVIDIA GPU | the design target; **not run for this repo** |
 
-To reproduce the full profile on a rented GPU:
+To finish the `dev` experiment on a free Colab GPU, open
+[`notebooks/colab_dev.ipynb`](https://colab.research.google.com/github/paulricc/semrec/blob/main/notebooks/colab_dev.ipynb).
+
+To reproduce the full profile on a rented GPU (the lockfile pins CPU-only PyTorch on Linux, so
+`uv sync` would ignore the GPU; `--no-sources` gets the CUDA build):
 
 ```bash
-uv sync --extra judge
-uv run semrec pipeline --profile full --ablations --tracker mlflow   # downloads ml-32m (SHA256-checked)
-uv run semrec report --profile full --update-readme
+uv venv && uv pip install --no-sources -e '.[judge]'
+uv run --no-sync semrec pipeline --profile full --ablations --tracker mlflow   # downloads ml-32m (SHA256-checked)
+uv run --no-sync semrec report --profile full --update-readme
 ```
 
 ## Status and results

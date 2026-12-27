@@ -16,6 +16,7 @@ from semrec.eval.metrics import PAD
 from semrec.models.generative.datasets import ItemCatalog, history_example
 from semrec.models.generative.tokenizer_ext import SIDVocab
 from semrec.sid.trie import SIDTrie
+from semrec.utils.device import use_autocast
 from semrec.utils.logging import get_logger
 
 log = get_logger(__name__)
@@ -50,7 +51,7 @@ class GenerativeRecommender:
         self.extra_beams = extra_beams
         self.batch_size = batch_size
         self.name = name
-        self.amp = amp and device.type != "cpu"
+        self.amp = use_autocast(amp, device)
         self.trie = build_trie(catalog, vocab, tok)
         self.gen_len = vocab.levels + 4  # <sid> + (levels + dedup) codes + </sid> + eos
         self.code_to_item = {tuple(s.tolist()): i for i, s in enumerate(catalog.sids)}
