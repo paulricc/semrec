@@ -53,6 +53,7 @@ def package_model(
         "levels": codes.shape[1] - 1, "codebook_size": cfg.sid.codebook_size, "max_dedup": int(codes[:, -1].max()),
         "max_prompt_items": cfg.llm.max_prompt_items, "with_titles": cfg.llm.include_titles_in_history,
         "extra_beams": cfg.llm.extra_beams, "max_history": cfg.data.max_history, "sid_method": cfg.sid.method,
+        "loss_on_history": cfg.llm.loss_on_history,
         "profile": cfg.profile, "base_model": "tiny-random" if cfg.llm.tiny else cfg.llm.base_model,
         "split": split,
     }  # fmt: skip

@@ -14,6 +14,7 @@ import torch
 
 from semrec.eval.metrics import PAD
 from semrec.models.generative.datasets import ItemCatalog, history_example
+from semrec.models.generative.prompts import history_sequence_prompt
 from semrec.models.generative.tokenizer_ext import SIDVocab
 from semrec.sid.trie import SIDTrie
 from semrec.utils.device import use_autocast
@@ -22,9 +23,9 @@ from semrec.utils.logging import get_logger
 log = get_logger(__name__)
 
 
-def build_trie(catalog: ItemCatalog, vocab: SIDVocab, tok: Any) -> SIDTrie:
-    """Trie over ``<sid> a b c d </sid> <eos>`` for every item in the catalog."""
-    return SIDTrie(vocab.sid_to_ids(s.tolist(), tok) + [vocab.eos_id] for s in catalog.sids)
+def build_trie(catalog: ItemCatalog, vocab: SIDVocab, tok: Any, eos: bool = True) -> SIDTrie:
+    """Trie over ``<sid> a b c d </sid>`` (+ ``<eos>``) for every item in the catalog."""
+    return SIDTrie(vocab.sid_to_ids(s.tolist(), tok) + [vocab.eos_id] * eos for s in catalog.sids)
 
 
 class GenerativeRecommender:
@@ -43,7 +44,10 @@ class GenerativeRecommender:
         batch_size: int,
         name: str = "generative",
         amp: bool = False,
+        continue_history: bool = False,
     ) -> None:
+        """``continue_history`` is for models trained with ``loss_on_history``: the next SID follows
+        the history directly and ``</sid>`` ends it, because such a model never learned an EOS."""
         self.model, self.tok, self.vocab, self.catalog = model, tok, vocab, catalog
         self.device = device
         self.max_prompt_items = max_prompt_items
@@ -52,12 +56,19 @@ class GenerativeRecommender:
         self.batch_size = batch_size
         self.name = name
         self.amp = use_autocast(amp, device)
-        self.trie = build_trie(catalog, vocab, tok)
-        self.gen_len = vocab.levels + 4  # <sid> + (levels + dedup) codes + </sid> + eos
+        self.continue_history = continue_history
+        self.end_id = vocab.close_id if continue_history else vocab.eos_id
+        self.trie = build_trie(catalog, vocab, tok, eos=not continue_history)
+        self.gen_len = vocab.levels + 3 + (not continue_history)  # <sid> + (levels + dedup) codes + </sid> (+ eos)
         self.code_to_item = {tuple(s.tolist()): i for i, s in enumerate(catalog.sids)}
         self.last_stats: dict[str, float] = {}
 
     def _prompts(self, histories: list[list[int]]) -> list[str]:
+        if self.continue_history:
+            return [
+                history_sequence_prompt([self.catalog.sids[i].tolist() for i in h[-self.max_prompt_items :]])
+                for h in histories
+            ]
         return [
             history_example(self.catalog, h, None, self.max_prompt_items, self.with_titles).prompt for h in histories
         ]
@@ -67,12 +78,26 @@ class GenerativeRecommender:
         enc = self.tok(prompts, return_tensors="pt", padding=True, add_special_tokens=False)
         return {k: v.to(self.device) for k, v in enc.items()}
 
+    def _prefill(self, enc: dict[str, torch.Tensor], num_beams: int) -> Any:
+        """Key/value cache of all prompt tokens but the last, computed once and copied to every beam.
+
+        ``generate`` would push the same prompt through the model once per beam (80 times for a
+        top-50 list), which is most of the work when prompts are ~300 tokens and outputs are 7.
+        """
+        mask = enc["attention_mask"][:, :-1]
+        pos = (mask.cumsum(dim=-1) - 1).clamp(min=0)
+        out = self.model(
+            input_ids=enc["input_ids"][:, :-1], attention_mask=mask, position_ids=pos, use_cache=True, logits_to_keep=1
+        )
+        out.past_key_values.batch_repeat_interleave(num_beams)
+        return out.past_key_values
+
     @torch.no_grad()
     def _generate(self, prompts: list[str], num_beams: int, constrained: bool) -> tuple[np.ndarray, np.ndarray]:
         """Return generated ids (B, nb, T) and scores (B, nb) for one batch of prompts."""
         enc = self._encode(prompts)
         plen = enc["input_ids"].shape[1]
-        eos = self.vocab.eos_id
+        eos = self.end_id
 
         def allowed(_batch: int, ids: torch.Tensor) -> list[int]:
             nxt = self.trie.allowed_next(ids[plen:].tolist())
@@ -81,6 +106,7 @@ class GenerativeRecommender:
         with torch.autocast(self.device.type, dtype=torch.bfloat16, enabled=self.amp):
             out = self.model.generate(
                 **enc,
+                past_key_values=self._prefill(enc, num_beams),
                 max_new_tokens=self.gen_len,
                 num_beams=num_beams,
                 num_return_sequences=num_beams,

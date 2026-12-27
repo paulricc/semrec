@@ -79,9 +79,10 @@ uv run semrec demo --api-url http://localhost:8000          # Gradio on :7860
 |---|---|---|---|---|
 | `smoke` | synthetic (400 users, 160 items) | tiny random LM (2 layers) | CPU, < 1 min | CI, gates |
 | `dev` | MovieLens-32M, 2,000-user subsample | `SmolLM2-135M` full fine-tune | Apple M3 8 GB (MPS, bf16 autocast) | the reported experiment |
+| `dev_history` | as `dev`, tested on all 2,000 users | as `dev`, trained on every item of every history | free Colab T4 | follow-up, [ADR 0007](docs/adr/0007-loss-on-every-history-item.md) |
 | `full` | MovieLens-32M, 50,000 users | `Qwen3-0.6B` full fine-tune, bf16 | one 24 GB NVIDIA GPU | the design target; **not run for this repo** |
 
-To finish the `dev` experiment on a free Colab GPU, open
+To run `dev` and `dev_history` on a free Colab GPU, open
 [`notebooks/colab_dev.ipynb`](https://colab.research.google.com/github/paulricc/semrec/blob/main/notebooks/colab_dev.ipynb).
 
 To reproduce the full profile on a rented GPU (the lockfile pins CPU-only PyTorch on Linux, so

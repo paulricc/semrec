@@ -96,7 +96,7 @@ def build_report(
                          "recall@10": float(r0.per_user["recall@10"][mask].mean()) if mask.sum() else float("nan")}
                   for name, mask in es.slices.items()}  # fmt: skip
         entry = {
-            "n_seeds": len(results), "ci_seed0": {m: [c.mean, c.lo, c.hi] for m, c in ci.items()},
+            "n_seeds": len(results), "runs": {str(s): p.name for s, p in seeds.items()}, "ci_seed0": {m: [c.mean, c.lo, c.hi] for m, c in ci.items()},
             "seed_mean": {m: float(np.mean(v)) for m, v in seed_means.items()},
             "seed_std": {m: float(np.std(v, ddof=1)) if len(v) > 1 else None for m, v in seed_means.items()},
             "beyond": r0.beyond, "slices": slices, "meta": {k: v for k, v in meta.items() if k not in ("val_grid",)},

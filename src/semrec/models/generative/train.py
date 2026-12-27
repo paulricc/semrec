@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader
 
-from semrec.artifacts.store import RESUME_DIR
+from semrec.artifacts.store import RESUME_DIR, ResumeMirror
 from semrec.config.schema import LLMConfig
 from semrec.eval.protocol import EvalSet, evaluate
 from semrec.models.generative.datasets import Collator, Example, ItemCatalog
@@ -141,6 +142,14 @@ def _save_checkpoint(path: Path, blob: dict[str, Any]) -> None:
     part.replace(path)
 
 
+def _drop_weights(ckpt: Path) -> None:
+    """Keep only the bookkeeping of a finished phase whose weights a later checkpoint supersedes."""
+    if ckpt.exists():
+        blob = torch.load(ckpt, map_location="cpu", weights_only=False, mmap=True)
+        if "model" in blob:
+            _save_checkpoint(ckpt, {"state": blob["state"]})
+
+
 def _cosine(opt: torch.optim.Optimizer, total: int, warmup: int) -> torch.optim.lr_scheduler.LambdaLR:
     def f(s: int) -> float:
         if s < warmup:
@@ -163,12 +172,14 @@ def run_phase(
     state: TrainState,
     on_eval: Any = None,
     epochs_multiplier: int = 1,
+    on_checkpoint: Callable[[bool], None] | None = None,
 ) -> dict[str, float]:
     """One training phase: AdamW, cosine+warmup, grad clip 1.0, optional periodic validation.
 
     ``state`` is updated in place. A checkpoint in ``out_dir/RESUME_DIR`` is picked up first:
     batches already trained on are skipped, so a resumed run sees the same data as an
     uninterrupted one. A finished phase leaves a weights-only checkpoint and is not repeated.
+    ``on_checkpoint(done)`` runs after each one is written.
     """
     if not examples:
         return {}
@@ -186,7 +197,8 @@ def run_phase(
     ckpt = out_dir / RESUME_DIR / f"ckpt_{name}.pt"
     if cfg.resume and ckpt.exists():
         blob = torch.load(ckpt, map_location="cpu", weights_only=False)
-        model.load_state_dict(blob["model"])
+        if "model" in blob:  # dropped from phase 1 once phase 2 has its own checkpoint
+            model.load_state_dict(blob["model"])
         if "opt" in blob:
             opt.load_state_dict(blob["opt"])
             sched.load_state_dict(blob["sched"])
@@ -202,6 +214,8 @@ def run_phase(
         if not done:
             blob |= {"opt": opt.state_dict(), "sched": sched.state_dict()}
         _save_checkpoint(ckpt, blob)
+        if on_checkpoint is not None:
+            on_checkpoint(done)
 
     for _ in range(epochs_multiplier):
         for batch in loader:
@@ -274,8 +288,12 @@ def train_generative(
     val_set: EvalSet | None,
     tracker: Tracker,
     out_dir: Path,
+    mirror: ResumeMirror | None = None,
 ) -> tuple[dict[str, float], Any, Any, SIDVocab]:
-    """Run both phases, keep the best checkpoint by validation NDCG@10, save model + tokenizer."""
+    """Run both phases, keep the best checkpoint by validation NDCG@10, save model + tokenizer.
+
+    ``mirror`` receives a copy of the Phase 2 checkpoints. Phase 1 takes minutes and is not copied.
+    """
     seed_everything(seed)
     device = pick_device(cfg.device)
     model, tok = load_base(cfg, seed)
@@ -296,7 +314,7 @@ def train_generative(
     def rec_for_val() -> GenerativeRecommender:
         return GenerativeRecommender(
             model, tok, vocab, catalog, device, cfg.max_prompt_items, cfg.include_titles_in_history,
-            cfg.extra_beams, cfg.infer_batch_size, amp=cfg.amp,
+            cfg.extra_beams, cfg.infer_batch_size, amp=cfg.amp, continue_history=cfg.loss_on_history,
         )  # fmt: skip
 
     def validate(state: TrainState) -> None:
@@ -309,6 +327,11 @@ def train_generative(
         if ndcg > state.best_ndcg:
             state.best_ndcg = ndcg
             _save(model, tok, best_dir)
+
+    def after_checkpoint(done: bool) -> None:
+        _drop_weights(out_dir / RESUME_DIR / "ckpt_phase1.pt")
+        if mirror is not None:
+            mirror.save(out_dir / RESUME_DIR, force=done)
 
     if cfg.phase1:
         metrics.update(run_phase("phase1", model, phase1, collate, cfg, device, seed, tracker, out_dir, phase1_state))
@@ -325,6 +348,7 @@ def train_generative(
             out_dir,
             phase2_state,
             on_eval=validate,
+            on_checkpoint=after_checkpoint,
         )
     )
     model.eval()

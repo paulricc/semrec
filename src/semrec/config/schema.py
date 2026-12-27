@@ -6,9 +6,9 @@ load time instead of silently falling back to a default.
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class _Base(BaseModel):
@@ -75,8 +75,15 @@ class EvalConfig(_Base):
     bootstrap_resamples: int = 1000
     split: Literal["loo", "temporal"] = "loo"
     seeds: list[int] = Field(default_factory=lambda: [0, 1, 2])
+    generative_seeds: list[int] | None = Field(
+        None, description="Seeds of the generative model when they differ from ``seeds``; None uses ``seeds``."
+    )
     eval_batch_size: int = 8
     latency_requests: int = 20
+
+    def hash_view(self) -> dict[str, Any]:
+        """Fields that identify a stage. Seeds are left out: each run is hashed with its own."""
+        return self.model_dump(exclude={"seeds", "generative_seeds"})
 
 
 class EASEConfig(_Base):
@@ -127,6 +134,11 @@ class LLMConfig(_Base):
     phase1_epochs: float = 1.0
     phase2_epochs: float = 1.0
     max_examples_per_user: int = 10
+    loss_on_history: bool = Field(
+        False,
+        description="Phase 2 predicts every item of every history (windows of max_prompt_items + 1 items) "
+        "instead of max_examples_per_user sampled ones. The prompt is then the bare history, which the model continues.",
+    )
     lr: float = 1e-4
     weight_decay: float = 0.01
     warmup_ratio: float = 0.05
@@ -140,6 +152,17 @@ class LLMConfig(_Base):
     extra_beams: int = Field(20, description="num_beams = k + extra_beams.")
     decode_k: int = 50
     infer_batch_size: int = 8
+
+    @model_validator(mode="after")
+    def _titles_need_sampled_examples(self) -> Self:
+        if self.loss_on_history and self.include_titles_in_history:
+            raise ValueError("loss_on_history does not support include_titles_in_history")
+        return self
+
+    def hash_view(self) -> dict[str, Any]:
+        """Fields that identify a stage. ``loss_on_history`` was added after the first experiment
+        and is left out when off, so that the finished runs keep their hashes."""
+        return self.model_dump(exclude=None if self.loss_on_history else {"loss_on_history"})
 
 
 class ServeConfig(_Base):

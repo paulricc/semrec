@@ -107,3 +107,73 @@ def test_temporal_split_stage_runs(smoke_run) -> None:  # type: ignore[no-untype
     p, _ = smoke_run
     b = stages.load_data(p.runs["data"].path, "temporal")
     assert b.test.height > 0 and b.val.height > 0
+
+
+def test_history_loss_run_end_to_end_and_before_after_table(smoke_run, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from semrec.eval.compare import before_after
+    from semrec.package import package_model
+    from semrec.pipeline import Pipeline, variant
+    from semrec.serve.recommender import PackagedRecommender
+    from semrec.tracking import NoopTracker
+
+    base, result = smoke_run
+    drive = tmp_path / "drive"
+    sets = ["llm.loss_on_history=true", "llm.phase1_epochs=2", "llm.phase2_epochs=25", "llm.eval_every=200"]
+    cfg = variant(base.cfg, [*sets, f"artifacts_mirror_dir={drive}"])
+    p = Pipeline(cfg, NoopTracker())
+    r = base.runs
+    new = p.generative(cfg, r["data"], r["embed"], r["sid_rqvae"], "gen_rqvae_s0", 0)
+    old = r["gen_rqvae_s0"]
+    assert result["models"]["gen_rqvae"]["runs"] == {"0": old.hash} and new.hash != old.hash
+    assert (drive / "run" / new.hash / "manifest.json").exists() and not list(drive.rglob("*.tar"))
+    meta = json.loads((new.path / "meta.json").read_text())
+    assert meta["invalid_rate_constrained"] == 0.0
+
+    data = r["data"].path
+    pop = stages.load_data(data, "loo").train_pop
+    _, test = stages.eval_sets(cfg, stages.load_data(data, "loo"))
+    lists = np.load(new.path / "ranked_test.npy")
+    assert len(np.unique(lists[:, :5])) > 50, "lists must depend on the history"
+    assert np.mean([t in row for t, row in zip(test.targets, lists[:, :10], strict=True)]) > np.mean(
+        [t in np.argsort(-pop)[:10] for t in test.targets]
+    )
+    table = before_after([old.path], new.path, r["ease"].path, data, 50)
+    assert "| ndcg@10 |" in table and f"on the {len(test.targets)} users" in table
+
+    out = tmp_path / "pkg"
+    out.mkdir()
+    package_model(cfg, new.path, r["sid_rqvae"].path, r["embed"].path, data, out)
+    rec = PackagedRecommender(out, device="cpu")
+    served = [i for i, *_ in rec.recommend([rec.idx_to_raw[i] for i in test.histories[0]], 5, True)]
+    assert served == [rec.idx_to_raw[int(i)] for i in lists[0][:5]]
+
+
+def test_before_after_uses_only_shared_users(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from semrec.artifacts import Manifest
+    from semrec.eval.compare import before_after
+
+    n = 40
+    pl.DataFrame({"item_id": list(range(n))}).write_parquet(tmp_path / "items.parquet")
+    pl.DataFrame({"user_id": [0], "item_id": [0]}).write_parquet(tmp_path / "loo_train.parquet")
+    pl.DataFrame({"user_id": list(range(n)), "history": [[0]] * n, "target": list(range(n))}).write_parquet(
+        tmp_path / "loo_test.parquet"
+    )
+
+    def run(name: str, max_users: int, hit: bool) -> None:
+        d = tmp_path / name
+        d.mkdir()
+        cfg = {"eval": {"ks": [10], "max_users": max_users}, "split": "loo", "seed": 0}
+        Manifest(stage="run", hash=name, config=cfg).write(d)
+        users = (
+            np.arange(n) if max_users == n else np.sort(np.random.default_rng(0).choice(n, max_users, replace=False))
+        )
+        ranked = np.full((max_users, 10), -1)
+        ranked[:, 0] = users if hit else (users + 1) % n
+        np.save(d / "ranked_test.npy", ranked)
+        (d / "meta.json").write_text(json.dumps({"best_val_ndcg@10": 0.05, "val_grid": {"1": 0.03, "2": 0.04}}))
+
+    run("old", 8, hit=False)
+    run("new", n, hit=True)
+    table = before_after([tmp_path / "old"], tmp_path / "new", tmp_path / "old", tmp_path, 20)
+    assert "| recall@10 | 0.0000 | 1.0000 | +1.0000 [+1.0000, +1.0000] |" in table
+    assert "EASE 0.0400, new run 0.0500" in table and "8 users" in table

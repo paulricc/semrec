@@ -1,3 +1,4 @@
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -9,9 +10,11 @@ from semrec.models.generative import prompts as P
 from semrec.models.generative.datasets import (
     Collator,
     ItemCatalog,
+    history_windows,
     phase1_examples,
     phase2_examples,
 )
+from semrec.models.generative.decode import GenerativeRecommender
 from semrec.models.generative.tokenizer_ext import (
     SID_CLOSE,
     SID_OPEN,
@@ -73,6 +76,7 @@ def test_prompts_golden(golden_dir) -> None:  # type: ignore[no-untyped-def]
         P.title_target("Heat", 1995),
         P.history_prompt(sids),
         P.history_prompt(sids, ["Heat (1995)", "Ronin"]),
+        P.history_sequence_prompt(sids),
     ])  # fmt: skip
     expected = (golden_dir / "prompts_v1.txt").read_text()
     assert got == expected.rstrip("\n")
@@ -144,3 +148,56 @@ def test_new_token_rows_are_as_distinct_as_existing_ones() -> None:
         return float((w - w.mean(dim=0)).std())
 
     assert spread(emb.weight[400:]) == pytest.approx(spread(emb.weight[:400]), rel=0.2)
+
+
+def test_history_windows_target_every_item_once() -> None:
+    cat = ItemCatalog(np.array([[i, 0, 0, 0] for i in range(30)]), [], [], [])
+    seqs = {0: list(range(23)), 1: [25, 26, 27], 2: [28]}
+    windows = history_windows(cat, seqs, max_items=5, seed=0)
+    first = {int(a) for w in windows for a in re.findall(r"<a_(\d+)>", w.prompt)}
+    targets = [int(a) for w in windows for a in re.findall(r"<a_(\d+)>", w.target)]
+    assert sorted(targets) == [*range(1, 23), 26, 27]  # all but each user's first item; a lone item has no target
+    assert max(w.target.count("<sid>") for w in windows) == 5 and {0, 25} <= first
+    for w in windows:  # chronological and contiguous, so no target is preceded by itself or a later item
+        ids = [int(a) for a in re.findall(r"<a_(\d+)>", w.prompt + w.target)]
+        assert ids == list(range(ids[0], ids[0] + len(ids)))
+    assert windows != history_windows(cat, seqs, max_items=5, seed=1)
+
+
+def test_window_loss_covers_whole_sids_without_eos_and_rejects_long_targets() -> None:
+    _, tok, vocab = _setup()
+    windows = history_windows(_catalog(), {0: [1, 2, 3, 4]}, max_items=5, seed=0)
+    labels = Collator(tok, vocab)(windows)["labels"][0]
+    tgt = labels[labels != -100].tolist()
+    assert len(tgt) == 3 * 6 and tgt[0] == vocab.open_id and tgt[-1] == vocab.close_id and vocab.eos_id not in tgt
+    with pytest.raises(ValueError, match="max_seq_len"):
+        Collator(tok, vocab, max_len=18)(windows)
+
+
+@pytest.mark.parametrize("continue_history", [False, True])
+def test_beams_match_scoring_every_item_directly(continue_history: bool) -> None:
+    """With enough beams the search is exhaustive, so it must return the true ranking and scores."""
+    model, tok, vocab = _setup()
+    model.eval()
+    cat = ItemCatalog(np.array([[i % 4, i % 3, i % 2, 0] for i in range(12)]), [], [], [])
+    rec = GenerativeRecommender(
+        model, tok, vocab, cat, torch.device("cpu"), 4, False, 0, 2, continue_history=continue_history
+    )
+    hists = [[1, 2, 3], [5]]  # different lengths: the batch is padded
+    items, scores, invalid = rec.recommend_scored(hists, 12, exclude_seen=False)
+    assert invalid == 0.0
+    for row, got, h in zip(items, scores, hists, strict=True):
+        prompt = tok(rec._prompts([h])[0], add_special_tokens=False)["input_ids"]
+        want = []
+        for sid in cat.sids:
+            seq = vocab.sid_to_ids(sid, tok) + ([] if continue_history else [vocab.eos_id])
+            with torch.no_grad():
+                logp = model(torch.tensor([prompt + seq])).logits[0].log_softmax(-1)
+            want.append(sum(float(logp[len(prompt) - 1 + i, t]) for i, t in enumerate(seq)))
+        assert row.tolist() == np.argsort(-np.array(want)).tolist()
+        np.testing.assert_allclose(got, np.sort(want)[::-1], atol=1e-3)
+
+
+def test_titles_and_history_loss_are_exclusive() -> None:
+    with pytest.raises(ValueError, match="include_titles_in_history"):
+        LLMConfig(loss_on_history=True, include_titles_in_history=True)

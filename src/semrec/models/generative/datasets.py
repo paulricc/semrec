@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -15,10 +16,14 @@ from semrec.models.generative.tokenizer_ext import SIDVocab
 
 @dataclass(frozen=True)
 class Example:
-    """A prompt/target text pair. ``target`` is what the loss is computed on."""
+    """A prompt/target text pair. ``target`` is what the loss is computed on.
+
+    ``eos`` appends the end-of-text token to the target.
+    """
 
     prompt: str
     target: str
+    eos: bool = True
 
 
 class ItemCatalog:
@@ -92,10 +97,32 @@ def phase2_examples(
     return out
 
 
-class Collator:
-    """Tokenise prompt and target separately so the loss mask is exact, then right-pad.
+def history_windows(cat: ItemCatalog, seqs: dict[int, list[int]], max_items: int, seed: int) -> list[Example]:
+    """One pass over every history: each item but a user's first is a target exactly once.
 
-    Target = target tokens + EOS. Prompt labels are -100.
+    A window is one item of context followed by up to ``max_items`` targets, each predicted from
+    the items before it in the window. Histories longer than one window are cut at a seeded random
+    offset, so that the same items do not always sit at the start, where there is little context.
+    """
+    rng = np.random.default_rng(seed)
+    out: list[Example] = []
+    for u in sorted(seqs):
+        s = seqs[u]
+        first = int(rng.integers(1, max_items + 1)) if len(s) - 1 > max_items else max_items
+        edges = [1, *range(1 + first, len(s), max_items), len(s)]
+        for a, b in pairwise(edges):
+            if b > a:
+                sids = [cat.sids[i].tolist() for i in s[a - 1 : b]]
+                out.append(
+                    Example(P.history_sequence_prompt(sids[:1]), "".join(map(P.sid_target, sids[1:])), eos=False)
+                )
+    return out
+
+
+class Collator:
+    """Tokenise prompt and target separately so the loss mask is exact, then left-pad.
+
+    Target = target tokens (+ EOS). Prompt labels are -100.
     """
 
     def __init__(self, tok: Any, vocab: SIDVocab, max_len: int = 1024) -> None:
@@ -106,7 +133,9 @@ class Collator:
         ids_list, labels_list = [], []
         for ex in batch:
             p = self.tok(ex.prompt, add_special_tokens=False)["input_ids"]
-            t = self.tok(ex.target, add_special_tokens=False)["input_ids"] + [self.vocab.eos_id]
+            t = self.tok(ex.target, add_special_tokens=False)["input_ids"] + [self.vocab.eos_id] * ex.eos
+            if len(t) >= self.max_len:
+                raise ValueError(f"a target of {len(t)} tokens does not fit in max_seq_len={self.max_len}")
             p = p[-(self.max_len - len(t)) :]  # keep the most recent history if too long
             ids_list.append(p + t)
             labels_list.append([-100] * len(p) + t)
