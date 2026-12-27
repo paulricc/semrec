@@ -15,6 +15,7 @@ import numpy as np
 import polars as pl
 import torch
 
+from semrec.artifacts.store import ResumeMirror
 from semrec.config.schema import Config
 from semrec.data import filtering, schemas, splits, stats
 from semrec.data.adapters import make_adapter
@@ -28,6 +29,7 @@ from semrec.models.baselines.sasrec import SASRec
 from semrec.models.generative.datasets import (
     Example,
     ItemCatalog,
+    history_windows,
     phase1_examples,
     phase2_examples,
     user_sequences,
@@ -250,6 +252,9 @@ def stage_generative(
     n_p2 = max(1, int(np.ceil(llm.phase2_epochs)))
     p2: list[Example] = []
     for e in range(n_p2):
+        if llm.loss_on_history:
+            p2 += history_windows(catalog, seqs, llm.max_prompt_items, seed * 100 + e)
+            continue
         p2 += phase2_examples(
             catalog,
             seqs,
@@ -260,14 +265,16 @@ def stage_generative(
         )
     if llm.phase2_epochs < n_p2:
         p2 = p2[: int(len(p2) * llm.phase2_epochs / n_p2)]
+    mirror = ResumeMirror.for_output(Path(cfg.artifacts_mirror_dir), out) if cfg.artifacts_mirror_dir else None
     metrics, model, tok, vocab = train_generative(
-        llm, seed, codes, cfg.sid.codebook_size, catalog, p1, p2, val_small, tracker, out
+        llm, seed, codes, cfg.sid.codebook_size, catalog, p1, p2, val_small, tracker, out, mirror
     )
     device = pick_device(llm.device)
     model.eval()
     rec = GenerativeRecommender(model, tok, vocab, catalog, device, llm.max_prompt_items,
                                 llm.include_titles_in_history, llm.extra_beams, llm.infer_batch_size,
-                                name=f"generative_{cfg.sid.method}", amp=llm.amp)  # fmt: skip
+                                name=f"generative_{cfg.sid.method}", amp=llm.amp,
+                                continue_history=llm.loss_on_history)  # fmt: skip
     _, test = eval_sets(cfg, data)
     t0 = time.perf_counter()
     ranked, _, invalid = rec.recommend_scored(test.histories, test.max_k, constrained=True)

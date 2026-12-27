@@ -13,3 +13,5 @@ Next item:
 ---
 User history (oldest to newest): <sid><a_12><b_7><c_200><d_0></sid> (Heat (1995)) <sid><a_3><b_4><c_5><d_1></sid> (Ronin)
 Next item:
+---
+User history (oldest to newest): <sid><a_12><b_7><c_200><d_0></sid><sid><a_3><b_4><c_5><d_1></sid>

@@ -100,7 +100,7 @@ class Pipeline:
         cfg = self.cfg
         bundle = stages.load_data(data.path, cfg.eval.split)
         base = {
-            "eval": cfg.eval.model_dump(exclude={"seeds"}),
+            "eval": cfg.eval.hash_view(),
             "split": cfg.eval.split,
             "seed": cfg.seed,
         }
@@ -127,7 +127,7 @@ class Pipeline:
     ) -> StageResult:
         """One generative run (a seed of a variant)."""
         bundle = stages.load_data(data.path, cfg.eval.split)
-        config = {"llm": cfg.llm.model_dump(), "sid": cfg.sid.model_dump(), "eval": cfg.eval.model_dump(exclude={"seeds"}),
+        config = {"llm": cfg.llm.hash_view(), "sid": cfg.sid.model_dump(), "eval": cfg.eval.hash_view(),
                   "split": cfg.eval.split, "model": "generative", "run_seed": seed, "seed": cfg.seed}  # fmt: skip
         up = {"data": data.hash, "embed": embed.hash, "sid": sid.hash}
         r = self._stage(label, "run", config, up,
@@ -143,10 +143,11 @@ class Pipeline:
             embed = self.embed(data)
             self.baselines(data)
             sid_main = self.sid(cfg, data, embed, "sid_rqvae")
-            for s in cfg.eval.seeds:
+            gen_seeds = cfg.eval.generative_seeds or cfg.eval.seeds
+            for s in gen_seeds:
                 self.generative(cfg, data, embed, sid_main, f"gen_rqvae_s{s}", s)
             if ablations:
-                s0 = cfg.eval.seeds[0]
+                s0 = gen_seeds[0]
                 for m in ("rkmeans", "random"):
                     c = variant(cfg, [f"sid.method={m}"])
                     sid_m = self.sid(c, data, embed, f"sid_{m}")
@@ -191,7 +192,7 @@ def finish(p: Pipeline, group: str, judge: bool = True, package: bool = True) ->
     judge_res: dict[str, Any] | None = None
     if judge:
         jr = p._stage(
-            "judge", "judge", {"judge": cfg.judge.model_dump(), "eval": cfg.eval.model_dump(exclude={"seeds"}), "seed": cfg.seed},
+            "judge", "judge", {"judge": cfg.judge.model_dump(), "eval": cfg.eval.hash_view(), "seed": cfg.seed},
             {k: v.hash for k, v in p.runs.items() if v.path.parent.name == "run" and not k.startswith(("gen_rk", "gen_ra"))} | {"data": data.hash},
             lambda out: stages.stage_judge(cfg, bundle, model_runs, out, Path(cfg.artifacts_dir) / "cache"),
         )  # fmt: skip
@@ -208,10 +209,10 @@ def finish(p: Pipeline, group: str, judge: bool = True, package: bool = True) ->
         p.tracker.run_url(),
     )
     if package:
-        s0 = cfg.eval.seeds[0]
+        s0 = (cfg.eval.generative_seeds or cfg.eval.seeds)[0]
         gen, sid, emb = p.runs[f"gen_rqvae_s{s0}"], p.runs["sid_rqvae"], p.runs["embed"]
         p._stage(
-            "package", "model", {"cfg": cfg.model_dump(exclude={"eval": {"seeds"}})},
+            "package", "model", {"cfg": cfg.model_dump() | {"eval": cfg.eval.hash_view(), "llm": cfg.llm.hash_view()}},
             {"gen": gen.hash, "sid": sid.hash, "embed": emb.hash, "data": data.hash},
             lambda out: package_model(cfg, gen.path, sid.path, emb.path, data.path, out),
         )  # fmt: skip

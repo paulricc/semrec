@@ -63,6 +63,7 @@ class PackagedRecommender:
             meta["with_titles"],
             meta["extra_beams"],
             1,
+            continue_history=meta.get("loss_on_history", False),
         )
         self.codes = codes
         self.raw_to_idx = {int(r): int(i) for i, r in zip(items["item_id"], items["raw_item_id"], strict=True)}

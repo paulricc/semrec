@@ -39,7 +39,9 @@ already seen, so it ends with the same weights up to numerical noise.
 
 `artifacts_mirror_dir` names an optional second root, such as a mounted Google Drive. Finished
 stages are copied to it and restored from it, which is what lets work survive a lost Colab
-machine. Checkpoints are not mirrored: they are 1.6 GB each and would fill a free Drive.
+machine. Phase 2 checkpoints are mirrored too, at most every 10 minutes, as one file
+(`<hash>.resume.tar`, about 2.2 GB for SmolLM2-135M). It is overwritten in place and emptied before it
+is deleted, so that old copies do not pile up in Drive's bin.
 
 ### Number format
 bf16 autocast is used only on GPUs that support it natively. A T4 (free Colab) only emulates it,
@@ -60,7 +62,8 @@ so training and decoding run there in fp32.
    they mean.
 3. **Phase 2, next item.** For each user, sliding windows over the *training* history:
    `User history (oldest to newest): <sid>..</sid> ... \nNext item:` -> `<sid>..</sid>`. The loss
-   mask covers target tokens only (+ EOS).
+   mask covers target tokens only (+ EOS). With `llm.loss_on_history` (profile `dev_history`), every
+   item of every history is a target instead of a few sampled ones (ADR 0007).
 4. **Decoding.** Beam search with a trie-backed `prefix_allowed_tokens_fn`. Beams are mapped back
    to items through the SID table; seen items are dropped; score = sum of token log-probs.
 

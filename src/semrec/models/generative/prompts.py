@@ -10,6 +10,7 @@ from __future__ import annotations
 from semrec.models.generative.tokenizer_ext import sid_to_string
 
 PROMPT_VERSION = "v1"
+HISTORY_PREFIX = "User history (oldest to newest): "
 
 
 def title_to_sid_prompt(item_text: str) -> str:
@@ -38,4 +39,10 @@ def history_prompt(history_sids: list[list[int]], titles: list[str] | None = Non
         body = " ".join(sid_to_string(s) for s in history_sids)
     else:
         body = " ".join(f"{sid_to_string(s)} ({t})" for s, t in zip(history_sids, titles, strict=True))
-    return f"User history (oldest to newest): {body}\nNext item:"
+    return f"{HISTORY_PREFIX}{body}\nNext item:"
+
+
+def history_sequence_prompt(history_sids: list[list[int]]) -> str:
+    """Phase 2 prompt with ``loss_on_history``: the next SID directly continues the sequence, so
+    one text holds a prediction target at every item."""
+    return HISTORY_PREFIX + "".join(sid_to_string(s) for s in history_sids)

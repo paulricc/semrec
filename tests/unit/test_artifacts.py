@@ -1,8 +1,11 @@
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
 from semrec.artifacts import RESUME_DIR, ArtifactStore, Manifest, stage_hash
+from semrec.artifacts.store import ResumeMirror
+from semrec.config import load_config
 from semrec.tracking import NoopTracker
 
 
@@ -95,3 +98,67 @@ def test_incomplete_mirror_copy_is_not_restored(tmp_path: Path) -> None:
     (mirror / "s" / first.hash / "f.txt").unlink()
     r = ArtifactStore(tmp_path / "vm2", mirror).run_stage("s", {}, {}, _write_one)
     assert not r.cached and (mirror / "s" / first.hash / "f.txt").exists()
+
+
+def _dies_after_checkpoint(mirror: Path) -> Callable[[Path], None]:
+    def fn(out: Path) -> None:
+        (out / RESUME_DIR / "best").mkdir(parents=True)
+        (out / RESUME_DIR / "ckpt.pt").write_text("step 100")
+        (out / RESUME_DIR / "best" / "w").write_text("weights")
+        assert ResumeMirror.for_output(mirror, out).save(out / RESUME_DIR, force=True)
+        raise RuntimeError("Colab disconnected")
+
+    return fn
+
+
+def test_checkpoint_survives_a_lost_machine(tmp_path: Path) -> None:
+    mirror = tmp_path / "drive"
+    with pytest.raises(RuntimeError):
+        ArtifactStore(tmp_path / "vm1", mirror).run_stage("s", {}, {}, _dies_after_checkpoint(mirror))
+    seen: list[str] = []
+
+    def fn(out: Path) -> None:
+        seen.extend(sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file()))
+
+    r = ArtifactStore(tmp_path / "vm2", mirror).run_stage("s", {}, {}, fn)
+    assert seen == [f"{RESUME_DIR}/best/w", f"{RESUME_DIR}/ckpt.pt"]
+    assert not list(mirror.rglob("*.tar")) and (mirror / "s" / r.hash / "manifest.json").exists()
+
+
+@pytest.mark.parametrize("keep", [0, 700, 0.5])
+def test_cut_off_mirrored_checkpoint_is_ignored(tmp_path: Path, keep: float) -> None:
+    src = tmp_path / RESUME_DIR
+    src.mkdir()
+    (src / "ckpt.pt").write_bytes(b"x" * 20_000)
+    m = ResumeMirror(tmp_path / "drive" / "h.resume.tar")
+    assert m.save(src, force=True)
+    data = m.path.read_bytes()
+    m.path.write_bytes(data[: int(keep * len(data)) if keep < 1 else int(keep)])
+    out = tmp_path / "vm2" / RESUME_DIR
+    out.parent.mkdir()
+    assert not m.restore(out) and not list(out.parent.iterdir())
+
+
+def test_checkpoint_mirror_is_throttled_and_never_fatal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / RESUME_DIR
+    src.mkdir()
+    m = ResumeMirror(tmp_path / "drive" / "h.resume.tar")
+    assert not m.save(src)  # too soon
+    monkeypatch.setattr(ResumeMirror, "EVERY_S", 0.0)
+    assert m.save(src) and m.restore(tmp_path / "back")
+    (tmp_path / "file").write_text("")
+    assert not ResumeMirror(tmp_path / "file" / "h.resume.tar").save(src, force=True)  # e.g. Drive is gone
+
+
+def test_finished_dev_runs_keep_their_hashes() -> None:
+    """These runs took hours on a laptop and on Colab. New config fields must not orphan them."""
+    cfg = load_config("dev")
+    data = stage_hash("data", {"data": cfg.data.model_dump(), "seed": 0}, {})
+    base = {"eval": cfg.eval.hash_view(), "split": "loo", "seed": 0}
+    ease = stage_hash("run", {**base, "model": "ease", "ease": cfg.ease.model_dump()}, {"data": data})
+    gen = stage_hash(
+        "run",
+        {**base, "llm": cfg.llm.hash_view(), "sid": cfg.sid.model_dump(), "model": "generative", "run_seed": 0},
+        {"data": data, "embed": "b4af65283726", "sid": "39e3f6dcc5b8"},
+    )
+    assert (data, ease, gen) == ("a8c492dafd49", "6ff52d5fe25c", "eb14a87eca62")

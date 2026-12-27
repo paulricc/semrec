@@ -1,0 +1,12 @@
+# Follow-up to `dev`, same data and models. Phase 2 predicts every movie of every history
+# (312k targets per pass; `dev` samples 8k in total) and sees 50 movies, like SASRec. All 2,000 test
+# users are evaluated; validation uses the 300 users that `dev` tunes EASE and SASRec on.
+components: {data: movielens32m, sid: rqvae, llm: llm_smollm2_135m, sasrec: sasrec, ease: ease, serve: default}
+data: {n_users: 2000, max_history: 50}
+items: {embed_backend: sentence_transformers}
+sid: {codebook_size: 64, hidden_dims: [256, 128], latent_dim: 32, epochs: 300, batch_size: 256}
+eval: {max_users: 2000, seeds: [0, 1, 2], generative_seeds: [0], bootstrap_resamples: 1000, eval_batch_size: 8, latency_requests: 12}
+sasrec: {epochs: 150, patience: 10, device: auto}
+ease: {lambdas: [100.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0]}
+llm: {loss_on_history: true, max_prompt_items: 50, max_seq_len: 384, phase1_epochs: 0.6, phase2_epochs: 4.0, extra_beams: 30, decode_k: 50, eval_every: 480, val_users: 300, infer_batch_size: 4}
+judge: {backend: ollama, model: "llama3.1:8b", n_users: 40}

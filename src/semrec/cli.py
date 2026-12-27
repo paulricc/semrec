@@ -21,7 +21,7 @@ app = typer.Typer(
     add_completion=False,
 )
 
-Profile = Annotated[str, typer.Option("--profile", "-p", help="smoke | dev | full")]
+Profile = Annotated[str, typer.Option("--profile", "-p", help="smoke | dev | dev_history | full")]
 Sets = Annotated[list[str] | None, typer.Option("--set", help="Override, e.g. --set llm.lr=1e-4 (repeatable)")]
 Force = Annotated[bool, typer.Option("--force", help="Re-run even if the artifact hash is unchanged")]
 Tracking = Annotated[str, typer.Option("--tracker", help="mlflow | noop")]
@@ -71,7 +71,7 @@ def train(profile: Profile = "smoke", sets: Sets = None, force: Force = False, t
     d = p.data()
     e = p.embed(d)
     s = p.sid(cfg, d, e, f"sid_{cfg.sid.method}")
-    for seed in cfg.eval.seeds:
+    for seed in cfg.eval.generative_seeds or cfg.eval.seeds:
         typer.echo(p.generative(cfg, d, e, s, f"gen_{cfg.sid.method}_s{seed}", seed).path)
 
 
@@ -84,12 +84,13 @@ def pipeline(
     ablations: Annotated[bool, typer.Option(help="Also run the ablations")] = False,
     lora: Annotated[bool, typer.Option(help="Include the optional LoRA ablation")] = False,
     judge: Annotated[bool, typer.Option(help="Run the LLM-as-judge stage")] = True,
+    package: Annotated[bool, typer.Option(help="Package the main model for serving")] = True,
     group: Annotated[str, typer.Option(help="Report group name under reports/")] = "latest",
 ) -> None:
     """Run every stage end to end, then judge, report and package."""
     cfg, p = _setup(profile, sets, force, tracker)
     p.run(ablations=ablations, lora=lora)
-    finish(p, group, judge=judge)
+    finish(p, group, judge=judge, package=package)
     typer.echo(f"report: {Path(cfg.reports_dir) / group / 'results.md'}")
 
 
