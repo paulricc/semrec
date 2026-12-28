@@ -1,4 +1,4 @@
-# Contributing
+# CLAUDE.md
 
 `semrec` is a generative recommender: a small LLM predicts the next item by generating its
 Semantic ID. Python 3.12, managed with `uv`. Design and protocol are documented in

@@ -17,7 +17,7 @@ reports/*
 *.safetensors
 *.bin
 *.pt
-*.local.md
+CLAUDE.local.md
 
 # local working notes and run output
 SPEC.md
