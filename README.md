@@ -78,8 +78,8 @@ uv run semrec demo --api-url http://localhost:8000          # Gradio on :7860
 | Profile | Data | LM | Compute | Purpose |
 |---|---|---|---|---|
 | `smoke` | synthetic (400 users, 160 items) | tiny random LM (2 layers) | CPU, < 1 min | CI, gates |
-| `dev` | MovieLens-32M, 2,000-user subsample | `SmolLM2-135M` full fine-tune | Apple M3 8 GB (MPS, bf16 autocast) | the reported experiment |
-| `dev_history` | as `dev`, tested on all 2,000 users | as `dev`, trained on every item of every history | free Colab T4 | follow-up, [ADR 0007](docs/adr/0007-loss-on-every-history-item.md) |
+| `dev` | MovieLens-32M, 2,000-user subsample | `SmolLM2-135M` full fine-tune | Apple M3 8 GB (MPS, bf16 autocast) | first experiment, 3 seeds and ablations |
+| `dev_history` | as `dev`, tested on all 2,000 users | as `dev`, trained on every item of every history | free Colab T4 | the headline results, [ADR 0007](docs/adr/0007-loss-on-every-history-item.md) |
 | `full` | MovieLens-32M, 50,000 users | `Qwen3-0.6B` full fine-tune, bf16 | one 24 GB NVIDIA GPU | the design target; **not run for this repo** |
 
 To run `dev` and `dev_history` on a free Colab GPU, open
@@ -96,14 +96,56 @@ uv run --no-sync semrec report --profile full --update-readme
 
 ## Status and results
 
-**The pipeline is complete and tested; the MovieLens experiment is still running.** Results will
-be added here once all seeds and ablations have finished, so that no single-seed number gets
-read as a finding. They will come from the `dev` profile, a laptop-scale run, evaluated by full
-ranking over the whole catalog with user-level bootstrap confidence intervals.
+**SASRec wins.** The generative model reaches 83% of its NDCG@10 (0.0577 against 0.0697, the SASRec
+mean over 3 seeds). Every model is ranked over the whole catalog on the same users.
 
 <!-- RESULTS:START -->
-*Pending.*
+*Profile: `dev_history`, 2,000 test users, catalog of 7,228 movies, leave-last-out split. Mean and 95%
+user-level bootstrap CI, seed 0 for every model.*
+
+| Model | Recall@10 | Recall@50 | NDCG@10 | NDCG@50 | MRR |
+|---|---|---|---|---|---|
+| Popularity | 0.0380 [0.0305, 0.0470] | 0.1135 [0.1005, 0.1285] | 0.0197 [0.0154, 0.0250] | 0.0358 [0.0307, 0.0416] | 0.0174 [0.0136, 0.0220] |
+| EASE | 0.0850 [0.0735, 0.0975] | 0.2505 [0.2320, 0.2695] | 0.0447 [0.0380, 0.0521] | 0.0800 [0.0725, 0.0876] | 0.0395 [0.0335, 0.0460] |
+| SASRec | 0.1155 [0.1015, 0.1305] | 0.2820 [0.2635, 0.3025] | 0.0692 [0.0605, 0.0797] | 0.1053 [0.0960, 0.1152] | 0.0625 [0.0545, 0.0719] |
+| Generative (RQ-VAE SID) | 0.1030 [0.0905, 0.1170] | 0.2395 [0.2220, 0.2585] | 0.0577 [0.0498, 0.0663] | 0.0873 [0.0793, 0.0965] | 0.0502 [0.0430, 0.0579] |
 <!-- RESULTS:END -->
+
+- **Against SASRec**, the NDCG@10 gap is significant in a paired bootstrap over users: -0.0115, 95% CI
+  [-0.0203, -0.0025]. The test compares one run of each model. SASRec's seed-to-seed std is 0.0028;
+  the generative model has a single seed here, so its own spread is unknown.
+- **Against EASE**, it is ahead on every metric in the table except Recall@50. That lead was not tested
+  for significance.
+- **Tail and latency** are its weak points:
+
+| Model | Coverage@10 | Gini of exposure | NDCG@10, head targets (n=1355) | NDCG@10, tail targets (n=645) | p50 latency, batch 1 (T4) |
+|---|---|---|---|---|---|
+| Popularity | 0.005 | 0.998 | 0.0291 | 0.0000 | |
+| EASE | 0.175 | 0.956 | 0.0656 | 0.0006 | |
+| SASRec | 0.355 | 0.856 | 0.0937 | 0.0176 | 2.7 ms |
+| Generative (RQ-VAE SID) | 0.205 | 0.922 | 0.0836 | 0.0033 | 368 ms |
+
+### What changed between the two experiments
+
+The first experiment (`dev`, 3 seeds, 300 test users) sampled 4 training targets per user, 8,000 in all,
+and passed over them once with 15 movies of history. The follow-up (`dev_history`) predicts every movie
+of every history, 312,000 targets per pass for 4 passes, with 50 movies of history
+([ADR 0007](docs/adr/0007-loss-on-every-history-item.md)). On the same 300 users:
+
+| | `dev` (mean of 3 seeds) | `dev_history` (1 seed) | Difference (95% CI) |
+|---|---|---|---|
+| Recall@10 | 0.0433 | 0.0767 | +0.0333 [+0.0022, +0.0633] |
+| NDCG@10 | 0.0217 | 0.0436 | +0.0220 [+0.0057, +0.0404] |
+| Distinct movies in all top 10s | 88 | 887 | |
+
+The changes were made together, so their separate effects are not known. SASRec scored 0.0483 ± 0.0079
+on these users (3 seeds).
+
+The ablations and the LLM judge were run on `dev` only. Random SIDs scored 0.0133 NDCG@10 against
+0.0217 ± 0.0027 for RQ-VAE, and the other variants were between 0.0153 and 0.0200, all with one seed.
+The judge (`llama3.1:8b`, 40 users) told random lists apart from real ones, but gave the generative
+model and SASRec the same score (3.80 of 5) and kept its verdict between those two in only 25% of
+order swaps.
 
 ### Two bugs worth knowing about
 
