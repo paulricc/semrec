@@ -11,7 +11,8 @@
 - **Semantic IDs:** 3-level RQ-VAE (+1 disambiguation code), built from item *content* only.
 - **Decoding:** beam search constrained by a prefix trie, so outputs are always valid catalog items.
 - **License of this code:** MIT. The MovieLens data and any derived weights stay subject to the
-  GroupLens terms (research use, no redistribution).
+  GroupLens terms (research use, redistribution under the same conditions, no commercial use
+  without permission).
 
 ## Intended use **[manual]**
 Research and demonstration of generative retrieval for personalisation, and as a reference for
