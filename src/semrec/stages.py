@@ -73,7 +73,7 @@ def stage_data(cfg: Config, out: Path) -> dict[str, Any]:
     summary = {
         "name": d.name, "adapter": d.adapter, "min_rating": d.min_rating, "k": d.k_core,
         "n_users_cfg": d.n_users or "all", "seed": cfg.seed, "max_history": d.max_history,
-        "license": "GroupLens research license (no redistribution)" if d.adapter == "movielens" else "synthetic, no license",
+        "license": "GroupLens research license (research use, redistribution under the same terms)" if d.adapter == "movielens" else "synthetic, no license",
         "source_note": "Downloaded from GroupLens and verified by SHA256." if d.adapter == "movielens" else "Generated deterministically.",
     }  # fmt: skip
     (out / "data_card.md").write_text(stats.render_data_card(st, summary))

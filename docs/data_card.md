@@ -7,9 +7,12 @@ The dataset-specific data card is **generated** by the `data` stage into
 ## Source and license
 - **MovieLens 32M** (GroupLens Research, University of Minnesota): `ml-32m.zip`, ~32M ratings,
   ~87k movies, 200k users. Harper & Konstan, ACM TiiS 2015.
-- The GroupLens license **prohibits redistribution** and requires citation. This repository
-  ships only the download URL and a SHA256 checksum (`configs/data/movielens32m.yaml`). `data/`
-  and `artifacts/` are gitignored.
+- The [license](https://files.grouplens.org/datasets/movielens/ml-32m-README.html) allows research
+  use, and redistribution of the data and its transformations under the same conditions. It
+  requires citation, forbids commercial use without permission, and forbids implying endorsement
+  by GroupLens or the University of Minnesota.
+- This repository ships only the download URL and a SHA256 checksum
+  (`configs/data/movielens32m.yaml`). `data/` and `artifacts/` are gitignored.
 - The synthetic dataset used by tests/CI is generated deterministically in code and has no
   license constraints.
 

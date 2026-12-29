@@ -187,10 +187,12 @@ contain raw histories at INFO.
 
 ## Data, licensing and responsible use
 
-- MovieLens data is **not** redistributed. The repo ships a downloader and a SHA256 checksum.
-  Use of the data is governed by the [GroupLens terms](https://grouplens.org/datasets/movielens/):
-  research use, no redistribution, cite Harper & Konstan (2015). `data/` and `artifacts/` are
-  gitignored and a pre-commit hook blocks files over 5 MB.
+- The repo contains no MovieLens data, only a downloader and a SHA256 checksum. The
+  [MovieLens 32M license](https://files.grouplens.org/datasets/movielens/ml-32m-README.html) allows
+  research use, and redistribution of the data and its transformations under the same conditions.
+  It forbids commercial use without permission and implying endorsement by GroupLens or the
+  University of Minnesota, and asks publications to cite Harper & Konstan (2015).
+- `data/` and `artifacts/` are gitignored and a pre-commit hook blocks files over 5 MB.
 - Code: MIT. Base model (`SmolLM2-135M`: Apache-2.0; `Qwen3-0.6B`: Apache-2.0) and embedding model
   (`BAAI/bge-small-en-v1.5`: MIT) licenses are recorded in the model card.
 - User ids are pseudonymous and logs never include full histories at INFO.
